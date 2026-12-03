@@ -4,7 +4,7 @@ Page HTML autonome pour **visualiser** et **valider** les données naturalistes 
 
 ## Fonctionnalités
 
-- **Accès** : code d'accès **20290** (pas de compte Supabase).
+- **Accès** : connexion avec un compte de l'app dont le rôle est `admin` ou `super_admin` (table `profiles`).
 - **Observations** : tableau avec toutes les colonnes, photo, date d’encodage, statut validé, bouton « Valider ».
 - **Sites** : tableau avec colonnes, photo, longueur (sites linéaires), bouton « Valider ».
 - **Carte** : fond OpenStreetMap, marqueurs pour les observations et sites, tracés pour les sites linéaires (POP Reptile).
@@ -29,7 +29,7 @@ cd validation-web
 npx serve . -p 5000
 ```
 
-3. Ouvrez **http://localhost:5000**, entrez le code **20290**, puis cliquez sur « Accéder ».
+3. Ouvrez **http://localhost:5000** et connectez-vous avec un compte administrateur.
 
 Alternative (sans modifier `config.js`) : depuis la racine du dépôt :
 
@@ -184,36 +184,21 @@ Une fois une des deux options en place, la page de validation est la seule chose
 
 ## Voir toutes les données (politiques RLS)
 
-Par défaut, les politiques RLS Supabase limitent souvent la lecture aux données de l’utilisateur connecté. Pour que l'interface de validation (code 20290, clé **anon**) voie **toutes** les observations et tous les sites :
+Les comptes `admin` / `super_admin` voient, valident et suppriment toutes les observations et tous les sites grâce aux politiques de
+`supabase/migrations/20261129120000_securite_rls_admin_et_suppression_compte.sql` (à exécuter une fois dans **SQL Editor**).
 
-1. Ouvre le **Dashboard Supabase** → ton projet.
-2. Va dans **SQL Editor** → **New query**.
-3. Ouvre le fichier **`validation-web/supabase-rls-anon.sql`** à la racine du dépôt, copie tout son contenu, colle-le dans l'éditeur SQL, puis clique sur **Run**.
+**Ne jamais** réouvrir l'accès au rôle `anon` (sans connexion) : la clé anon est publique, n'importe qui pourrait lire les coordonnées
+d'espèces protégées, modifier ou supprimer les données.
 
-Cela crée les politiques permettant au rôle `anon` de faire `SELECT` et `UPDATE` sur les tables `observations` et `observation_sites`. Sans ces politiques (ou équivalent), la page renverra 0 ligne ou une erreur du type « row-level security » / « policy ».
-
-**Référence manuelle (si vous préférez créer les politiques à la main) :**
-
-```sql
-CREATE POLICY "Lecture globale observations"
-  ON public.observations FOR SELECT TO anon USING (true);
-
-CREATE POLICY "Lecture globale sites"
-  ON public.observation_sites FOR SELECT TO anon USING (true);
-CREATE POLICY "Update validation observations"
-  ON public.observations FOR UPDATE TO anon USING (true) WITH CHECK (true);
-CREATE POLICY "Update validation sites"
-  ON public.observation_sites FOR UPDATE TO anon USING (true) WITH CHECK (true);
-```
-Sans ces politiques (ou équivalent), seules les lignes autorisées par vos règles RLS seront visibles. Pour la mise à jour (bouton Valider), ajoutez des politiques UPDATE sur `observations` et `observation_sites` pour le rôle `anon` (ou le rôle utilisé).
+Pour donner les droits à quelqu'un : Dashboard Supabase → Table Editor → `profiles` → colonne `role` = `admin`.
+Pour la connexion Google, ajoutez l'URL de la page (GitHub Pages) dans Authentication → URL Configuration → Redirect URLs.
 
 ## Fichiers
 
 | Fichier            | Rôle |
 |--------------------|------|
-| `index.html`       | Structure de la page, écran code d'accès, tableaux, carte, boutons. |
+| `index.html`       | Structure de la page, écran de connexion, tableaux, carte, boutons. |
 | `style.css`        | Styles (thème sombre, cartes, tableaux, carte). |
-| `app.js`           | Logique : vérification code 20290, chargement Supabase, rendu tableaux, carte Leaflet, validation, export CSV. |
+| `app.js`           | Logique : connexion admin, chargement Supabase, rendu tableaux, carte Leaflet, validation, export CSV. |
 | `config.js`        | URL et clé Supabase (à ne pas committer avec de vraies clés en local ; en déploiement, le workflow les injecte depuis les secrets). |
 | `config.example.js`| Exemple de configuration. |
-| `supabase-rls-anon.sql` | Script SQL à exécuter dans Supabase pour autoriser la lecture/validation en anon (voir section RLS ci-dessus). |

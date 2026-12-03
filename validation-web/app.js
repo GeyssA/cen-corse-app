@@ -1,7 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
-const ACCESS_CODE = '20290'
-const STORAGE_KEY = 'cen_validation_access'
 
 const SUPABASE_URL = window.SUPABASE_URL
 const SUPABASE_ANON_KEY = window.SUPABASE_ANON_KEY
@@ -33,7 +31,9 @@ const loginSection = document.getElementById('loginSection')
 const dataSection = document.getElementById('dataSection')
 const headerActions = document.getElementById('headerActions')
 const loginForm = document.getElementById('loginForm')
-const accessCodeInput = document.getElementById('accessCode')
+const loginEmailInput = document.getElementById('loginEmail')
+const loginPasswordInput = document.getElementById('loginPassword')
+const loginGoogleBtn = document.getElementById('loginGoogle')
 const loginError = document.getElementById('loginError')
 const loginSubmit = document.getElementById('loginSubmit')
 const btnExportAll = document.getElementById('btnExportAll')
@@ -131,16 +131,30 @@ function setEmptyState(kind, isEmpty) {
   if (tableWrap) tableWrap.classList.toggle('hidden', isEmpty)
 }
 
-function isAccessGranted() {
-  return sessionStorage.getItem(STORAGE_KEY) === ACCESS_CODE
+/**
+ * Accès réservé aux comptes Supabase dont profiles.role vaut admin ou super_admin.
+ * La vraie protection est côté base (politiques RLS, voir
+ * supabase/migrations/20261129120000_securite_rls_admin_et_suppression_compte.sql) :
+ * ce contrôle sert seulement à afficher un message clair.
+ */
+async function getAdminSession() {
+  const { data } = await supabase.auth.getSession()
+  const session = data?.session
+  if (!session) return { ok: false, reason: '' }
+  const { data: profile, error } = await supabase
+    .from('profiles')
+    .select('role')
+    .eq('id', session.user.id)
+    .maybeSingle()
+  if (error) return { ok: false, reason: 'Impossible de vérifier vos droits : ' + error.message }
+  if (!profile || !['admin', 'super_admin'].includes(profile.role)) {
+    return { ok: false, reason: 'Ce compte n’a pas les droits administrateur.' }
+  }
+  return { ok: true, reason: '' }
 }
 
-function grantAccess() {
-  sessionStorage.setItem(STORAGE_KEY, ACCESS_CODE)
-}
-
-function revokeAccess() {
-  sessionStorage.removeItem(STORAGE_KEY)
+async function revokeAccess() {
+  await supabase.auth.signOut()
 }
 
 function showError(el, msg) {
@@ -287,17 +301,21 @@ function showApp() {
   loginSection.classList.add('hidden')
   dataSection.classList.remove('hidden')
   headerActions.innerHTML = '<button type="button" class="btn btn-ghost btn-sm" id="btnLogoutHeader">Fermer la session</button>'
-  document.getElementById('btnLogoutHeader').addEventListener('click', hideApp)
+  document.getElementById('btnLogoutHeader').addEventListener('click', logout)
   loadData()
 }
 
-function hideApp() {
-  revokeAccess()
+function hideApp(message = '') {
   loginSection.classList.remove('hidden')
   dataSection.classList.add('hidden')
   headerActions.innerHTML = ''
-  accessCodeInput.value = ''
-  showError(loginError, '')
+  if (loginPasswordInput) loginPasswordInput.value = ''
+  showError(loginError, message)
+}
+
+async function logout() {
+  await revokeAccess()
+  hideApp()
 }
 
 async function loadData() {
@@ -331,11 +349,11 @@ async function loadData() {
     showDataHint(
       'Impossible de charger les données. ' +
         (errMsg ? `Erreur Supabase : ${errMsg}. ` : '') +
-        'Si le message parle de "row-level security" ou "policy", exécutez le fichier validation-web/supabase-rls-anon.sql dans le SQL Editor de Supabase (voir README).'
+        'Vérifiez que votre compte a le rôle admin dans la table profiles (voir README).'
     )
   } else if (observations.length === 0 && sites.length === 0) {
     showDataHint(
-      'Aucune donnée pour le moment. Si vous avez des lignes dans Supabase, ajoutez des politiques RLS permettant au rôle anon de SELECT sur les tables observations et observation_sites (voir README validation-web).'
+      'Aucune donnée visible. Si des lignes existent dans Supabase, vérifiez que votre compte a le rôle admin dans la table profiles (voir README).'
     )
   }
 
@@ -1249,17 +1267,46 @@ function setupTabs() {
   })
 }
 
-loginForm.addEventListener('submit', (e) => {
-  e.preventDefault()
-  showError(loginError, '')
-  const code = accessCodeInput.value.trim()
-  if (code !== ACCESS_CODE) {
-    showError(loginError, 'Code incorrect.')
+async function enterIfAdmin() {
+  const { ok, reason } = await getAdminSession()
+  if (ok) {
+    showApp()
     return
   }
-  grantAccess()
-  showApp()
+  if (reason) await revokeAccess()
+  hideApp(reason)
+}
+
+loginForm.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  showError(loginError, '')
+  const email = loginEmailInput.value.trim()
+  const password = loginPasswordInput.value
+  if (!email || !password) {
+    showError(loginError, 'Renseignez votre email et votre mot de passe.')
+    return
+  }
+  loginSubmit.disabled = true
+  const { error } = await supabase.auth.signInWithPassword({ email, password })
+  loginSubmit.disabled = false
+  if (error) {
+    showError(loginError, 'Connexion impossible : ' + (error.message || 'identifiants incorrects.'))
+    return
+  }
+  await enterIfAdmin()
 })
+
+if (loginGoogleBtn) {
+  loginGoogleBtn.addEventListener('click', async () => {
+    showError(loginError, '')
+    // L'URL de cette page doit figurer dans Supabase > Authentication > URL Configuration > Redirect URLs.
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: window.location.origin + window.location.pathname },
+    })
+    if (error) showError(loginError, 'Connexion Google impossible : ' + error.message)
+  })
+}
 
 let pendingExportValidated = null
 
@@ -1342,7 +1389,7 @@ async function confirmDeleteModal() {
   if (confirmBtn) confirmBtn.disabled = false
   if (error || !data || data.length === 0) {
     console.error('Suppression:', error)
-    showToast('Suppression refusée par la base. Exécutez validation-web/supabase-rls-anon.sql dans Supabase.', 'error')
+    showToast('Suppression refusée par la base : votre compte doit avoir le rôle admin.', 'error')
     return
   }
   if (type === 'observation') {
@@ -1389,8 +1436,4 @@ if (deleteModalConfirm) deleteModalConfirm.addEventListener('click', confirmDele
 if (deleteModalCancel) deleteModalCancel.addEventListener('click', closeDeleteModal)
 if (deleteModal) deleteModal.addEventListener('click', (e) => { if (e.target === deleteModal) closeDeleteModal() })
 
-if (isAccessGranted()) {
-  showApp()
-} else {
-  hideApp()
-}
+enterIfAdmin()
