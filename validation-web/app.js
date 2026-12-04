@@ -195,6 +195,7 @@ function rerenderAll() {
   renderSitesTable()
   updateMap()
   updateTabCounts()
+  updateSearchSuggestions()
   updateStats()
 }
 
@@ -1290,6 +1291,8 @@ function syncViewState() {
   document.querySelectorAll('[data-jump]').forEach((card) => {
     card.classList.toggle('is-current', card.dataset.jump === `${tab}:${validationFilter}`)
   })
+  // Statut, onglet ou données changés : les listes des filtres suivent.
+  refreshFacets()
 }
 
 function activateTab(tabName, { zoom = false } = {}) {
@@ -1487,22 +1490,79 @@ function exportCsv(setKey) {
 /* Barre de filtres                                                    */
 /* ------------------------------------------------------------------ */
 
-function fillSelect(el, values, allLabel, current) {
+function fillSelect(el, values, allLabel, current, { disabledLabel = '' } = {}) {
   if (!el) return
+  if (disabledLabel) {
+    el.innerHTML = `<option value="">${disabledLabel}</option>`
+    el.value = ''
+    el.disabled = true
+    return
+  }
+  el.disabled = false
   const counts = new Map()
   values.forEach((v) => { if (v) counts.set(v, (counts.get(v) || 0) + 1) })
   const sorted = [...counts.keys()].sort((x, y) => x.localeCompare(y, 'fr'))
-  if (current && !counts.has(current)) sorted.unshift(current)
   el.innerHTML = `<option value="">${allLabel}</option>` +
-    sorted.map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}${counts.has(v) ? ` (${counts.get(v)})` : ''}</option>`).join('')
-  el.value = current || ''
+    sorted.map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)} (${counts.get(v)})</option>`).join('')
+  el.value = counts.has(current) ? current : ''
 }
 
+/**
+ * Listes des filtres calculées sur les données qui existent encore, pour l'onglet affiché
+ * (observations ou sites) et le statut choisi (Toutes / À valider / Validées).
+ * Chaque liste tient compte des autres filtres actifs, pas d'elle-même.
+ * Un choix qui ne correspond plus à rien (ex. après une suppression) est retiré.
+ * Retourne true si un filtre a été retiré.
+ */
 function populateFilterOptions() {
-  fillSelect(document.getElementById('fObservateur'), observations.map((o) => o.observateur), 'Tous', filters.observateur)
-  fillSelect(document.getElementById('fGroupe'), observations.map((o) => o.groupe), 'Tous', filters.groupe)
-  fillSelect(document.getElementById('fProtocole'), [...observations, ...sites].map((r) => r.protocole), 'Tous', filters.protocole)
-  fillSelect(document.getElementById('fSite'), [...observations.map((o) => o.site), ...sites.map((x) => x.nom_du_site)], 'Tous', filters.site)
+  const tab = document.querySelector('.tab.active')?.dataset.tab
+  const kind = tab === 'sites' ? 'site' : 'observation'
+  const base = applyValidationFilter(kind === 'site' ? sites : observations)
+  const without = (key) => {
+    const saved = filters[key]
+    filters[key] = ''
+    const list = applyAdvancedFilters(base, kind)
+    filters[key] = saved
+    return list
+  }
+  const siteName = (r) => (kind === 'site' ? r.nom_du_site : r.site)
+  const statusWord = validationFilter === 'pending' ? 'à valider' : validationFilter === 'validated' ? 'validées' : ''
+  const allLabel = statusWord ? `Tous (${statusWord})` : 'Tous'
+  const notForSites = kind === 'site' ? 'Sans objet pour les sites' : ''
+  fillSelect(document.getElementById('fObservateur'), without('observateur').map((o) => o.observateur), allLabel, filters.observateur, { disabledLabel: notForSites })
+  fillSelect(document.getElementById('fGroupe'), without('groupe').map((o) => o.groupe), allLabel, filters.groupe, { disabledLabel: notForSites })
+  fillSelect(document.getElementById('fProtocole'), without('protocole').map((r) => r.protocole), allLabel, filters.protocole)
+  fillSelect(document.getElementById('fSite'), without('site').map(siteName), allLabel, filters.site)
+  let dropped = false
+  const ids = { observateur: 'fObservateur', groupe: 'fGroupe', protocole: 'fProtocole', site: 'fSite' }
+  Object.entries(ids).forEach(([key, id]) => {
+    const el = document.getElementById(id)
+    if (filters[key] && el && !el.disabled && el.value !== filters[key]) {
+      filters[key] = ''
+      dropped = true
+    }
+  })
+  updateFiltersBadge()
+  return dropped
+}
+
+function updateFiltersBadge() {
+  const n = activeFilterCount()
+  const badge = document.getElementById('filtersCount')
+  if (badge) {
+    badge.textContent = n ? `${n} actif${n > 1 ? 's' : ''}` : ''
+    badge.classList.toggle('hidden', !n)
+  }
+}
+
+/** Recalcule les listes ; si un filtre devenu vide a été retiré, réaffiche les données. */
+function refreshFacets() {
+  if (populateFilterOptions()) {
+    renderObservationsTable()
+    renderSitesTable()
+    updateMap()
+    updateTabCounts()
+  }
 }
 
 function applyFiltersChange() {
@@ -1511,12 +1571,7 @@ function applyFiltersChange() {
   updateMap()
   updateTabCounts()
   updateSearchSuggestions()
-  const n = activeFilterCount()
-  const badge = document.getElementById('filtersCount')
-  if (badge) {
-    badge.textContent = n ? `${n} actif${n > 1 ? 's' : ''}` : ''
-    badge.classList.toggle('hidden', !n)
-  }
+  refreshFacets()
 }
 
 function bindFilters() {
