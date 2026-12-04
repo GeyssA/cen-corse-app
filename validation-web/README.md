@@ -4,7 +4,7 @@ Page HTML autonome pour **visualiser** et **valider** les données naturalistes 
 
 ## Fonctionnalités
 
-- **Accès** : un seul mot de passe, celui du compte Supabase partagé `bdd-equipe@cen-corse.org` (rôle `admin` dans `profiles`). L'email est fixé dans `app.js` (`VALIDATION_EMAIL`).
+- **Accès** : un seul mot de passe, celui du compte Supabase partagé `registre-validation@cen-corse.org` (rôle `admin` dans `profiles`). L'email est fixé dans `app.js` (`VALIDATION_EMAIL`).
 - **Observations** : tableau avec toutes les colonnes, photo, date d’encodage, statut validé, bouton « Valider ».
 - **Sites** : tableau avec colonnes, photo, longueur (sites linéaires), bouton « Valider ».
 - **Carte** : fond OpenStreetMap, marqueurs pour les observations et sites, tracés pour les sites linéaires (POP Reptile).

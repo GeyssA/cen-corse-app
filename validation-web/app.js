@@ -11,7 +11,7 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY || SUPABASE_URL.includes('VOTRE') || SUP
 const supabase = createClient(SUPABASE_URL || '', SUPABASE_ANON_KEY || '')
 
 // Compte Supabase partagé du registre (rôle admin dans profiles) : la page ne demande que son mot de passe.
-const VALIDATION_EMAIL = 'bdd-equipe@cen-corse.org'
+const VALIDATION_EMAIL = 'registre-validation@cen-corse.org'
 
 const CORSICA_CENTER = [42.1, 9.1]
 
@@ -1290,11 +1290,32 @@ loginForm.addEventListener('submit', async (e) => {
   const { error } = await supabase.auth.signInWithPassword({ email: VALIDATION_EMAIL, password })
   loginSubmit.disabled = false
   if (error) {
-    showError(loginError, 'Mot de passe incorrect.')
+    console.error('Connexion:', error)
+    const msg = (error.message || '').toLowerCase()
+    if (msg.includes('not confirmed')) {
+      showError(loginError, 'Le compte du registre n’est pas confirmé (Supabase > Authentication > Users).')
+    } else if (msg.includes('invalid login credentials')) {
+      showError(loginError, 'Mot de passe incorrect.')
+    } else {
+      showError(loginError, 'Connexion impossible : ' + (error.message || 'erreur inconnue.'))
+    }
     return
   }
   await enterIfAdmin()
 })
+
+const togglePasswordBtn = document.getElementById('togglePassword')
+if (togglePasswordBtn) {
+  togglePasswordBtn.addEventListener('click', () => {
+    const show = loginPasswordInput.type === 'password'
+    loginPasswordInput.type = show ? 'text' : 'password'
+    const label = show ? 'Masquer le mot de passe' : 'Afficher le mot de passe'
+    togglePasswordBtn.setAttribute('aria-pressed', String(show))
+    togglePasswordBtn.setAttribute('aria-label', label)
+    togglePasswordBtn.title = label
+    loginPasswordInput.focus()
+  })
+}
 
 let pendingExportValidated = null
 
