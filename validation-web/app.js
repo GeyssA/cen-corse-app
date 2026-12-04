@@ -11,7 +11,7 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY || SUPABASE_URL.includes('VOTRE') || SUP
 const supabase = createClient(SUPABASE_URL || '', SUPABASE_ANON_KEY || '')
 
 // Compte Supabase partagé du registre (rôle admin dans profiles) : la page ne demande que son mot de passe.
-const VALIDATION_EMAIL = 'registre-validation@cen-corse.org'
+const VALIDATION_EMAIL = 'bdd-equipe@cen-corse.org'
 
 const CORSICA_CENTER = [42.1, 9.1]
 
