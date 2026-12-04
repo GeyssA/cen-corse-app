@@ -42,6 +42,8 @@ jobs:
           cp -r validation-web/assets/* .public/assets/ 2>/dev/null || true
           echo "window.SUPABASE_URL = '${{ secrets.SUPABASE_URL }}';" > .public/config.js
           echo "window.SUPABASE_ANON_KEY = '${{ secrets.SUPABASE_ANON_KEY }}';" >> .public/config.js
+          mkdir -p .public/taxon
+          cp public/taxon/species-by-group.json .public/taxon/
           touch .public/.nojekyll
 
       - name: Upload artifact

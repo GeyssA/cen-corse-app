@@ -37,8 +37,6 @@ const loginForm = document.getElementById('loginForm')
 const loginPasswordInput = document.getElementById('loginPassword')
 const loginError = document.getElementById('loginError')
 const loginSubmit = document.getElementById('loginSubmit')
-const btnExportAll = document.getElementById('btnExportAll')
-const btnExportValidated = document.getElementById('btnExportValidated')
 const tbodyObservations = document.getElementById('tbodyObservations')
 const theadObservations = document.getElementById('theadObservations')
 const tbodySites = document.getElementById('tbodySites')
@@ -54,14 +52,93 @@ let searchSitesColumn = 'nom_du_site'
 const selectedObsIds = new Set()
 const selectedSiteIds = new Set()
 
+/** Filtres avancés (barre « Filtres ») : s'appliquent aux tableaux, à la carte et à l'export « vue actuelle ». */
+const filters = { from: '', to: '', observateur: '', groupe: '', protocole: '', site: '' }
+
+/** Traçabilité : vrai si la migration 20261204120000_registre_validation_tracabilite.sql a été exécutée. */
+let trackingAvailable = false
+const NAME_KEY = 'cen_validation_name'
+let validatorName = localStorage.getItem(NAME_KEY) || ''
+
+const INACTIVITY_LIMIT_MS = 30 * 60 * 1000
+const ACTIVITY_KEY = 'cen_validation_last_activity'
+
+const TABLE_OF = { observation: 'observations', site: 'observation_sites' }
+
+const PROTOCOLE_OPTIONS = ['Données opportunistes', 'POPReptile', 'POPAmphibien', 'IPA']
+const GROUPE_OPTIONS = ['Amphibiens', 'Reptiles', 'Oiseaux', 'Lépidoptères', 'Arachnides', 'Odonates', 'Orthoptères', 'Mammifères', 'Poissons', 'Plantes']
+const STADE_OPTIONS = ['Adulte', 'Sub-Adulte', 'Juvénile', 'Imago', 'Larve', 'Ponte']
+const SEXE_OPTIONS = ['Male', 'Femelle', 'Indéterminé']
+
+/** Espèces de Corse proposées en premier (mêmes listes que l'app). */
+const CORSE_SPECIES = {
+  Amphibiens: [
+    'Discoglosse sarde - Discoglossus sardus',
+    'Discoglosse corse - Discoglossus montalentii',
+    'Crapaud vert des Baléares - Bufotes viridis balearicus',
+    'Grenouille de Berger - Pelophylax lessonae bergeri',
+    'Rainette sarde - Hyla sarda',
+    'Euprocte de Corse - Euproctus montanus',
+    'Salamandre corse - Salamandra corsica'
+  ],
+  Reptiles: [
+    'Lézard tyrrhénien - Podarcis tiliguerta',
+    'Lézard sicilien - Podarcis siculus',
+    'Lézard de Bedriaga - Archaeolacerta bedriagae',
+    'Algyroïde de Fitzinger - Algyroides fitzingeri',
+    'Couleuvre helvétique de Corse - Natrix helvetica corsa',
+    'Couleuvre verte et jaune - Hierophis viridiflavus',
+    'Tarente de maurétanie - Tarentola mauritanica',
+    'Phyllodactyle d\'Europe - Euleptes europaea',
+    'Hémydactyle verruqueux - Hemidactylus turcicus',
+    'Tortue d\'Hermann - Testudo hermanni',
+    'Tortue de Floride - Trachemys scripta scripta',
+    'Cistude d\'Europe - Emys orbicularis'
+  ]
+}
+
 function applyValidationFilter(list) {
   if (validationFilter === 'validated') return list.filter((r) => r.validated)
   if (validationFilter === 'pending') return list.filter((r) => !r.validated)
   return list
 }
 
+function dayOf(value) {
+  const s = String(value ?? '')
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : ''
+}
+
+function passesDate(record) {
+  if (!filters.from && !filters.to) return true
+  const d = dayOf(record.date) || dayOf(record.created_at)
+  if (!d) return false
+  if (filters.from && d < filters.from) return false
+  if (filters.to && d > filters.to) return false
+  return true
+}
+
+function applyAdvancedFilters(list, kind) {
+  return list.filter((r) => {
+    if (!passesDate(r)) return false
+    if (filters.protocole && (r.protocole || '') !== filters.protocole) return false
+    if (kind === 'observation') {
+      if (filters.observateur && (r.observateur || '') !== filters.observateur) return false
+      if (filters.groupe && (r.groupe || '') !== filters.groupe) return false
+      if (filters.site && (r.site || '') !== filters.site) return false
+    } else {
+      // Les sites n'ont ni observateur ni groupe : ces deux filtres ne les concernent pas.
+      if (filters.site && (r.nom_du_site || '') !== filters.site) return false
+    }
+    return true
+  })
+}
+
+function activeFilterCount() {
+  return Object.values(filters).filter(Boolean).length
+}
+
 function getFilteredObservations() {
-  let list = applyValidationFilter(observations)
+  let list = applyAdvancedFilters(applyValidationFilter(observations), 'observation')
   const q = filterObsText.trim().toLowerCase()
   if (q) {
     const key = searchObsColumn
@@ -75,7 +152,7 @@ function getFilteredObservations() {
 }
 
 function getFilteredSites() {
-  let list = applyValidationFilter(sites)
+  let list = applyAdvancedFilters(applyValidationFilter(sites), 'site')
   const q = filterSitesText.trim().toLowerCase()
   if (q) {
     const key = searchSitesColumn
@@ -88,17 +165,112 @@ function getFilteredSites() {
   return list
 }
 
-function showToast(message, type = 'success') {
+/** Toast ; avec { actionLabel, onAction } il affiche un bouton (ex. « Annuler ») et reste plus longtemps. */
+function showToast(message, type = 'success', { actionLabel, onAction } = {}) {
   const stack = document.getElementById('toastStack')
   if (!stack) return
   const el = document.createElement('div')
   el.className = `toast ${type}`
-  el.textContent = message
-  stack.appendChild(el)
-  setTimeout(() => {
+  const text = document.createElement('span')
+  text.textContent = message
+  el.appendChild(text)
+  const dismiss = () => {
     el.classList.add('out')
     setTimeout(() => el.remove(), 260)
-  }, type === 'error' ? 6500 : 2200)
+  }
+  if (actionLabel && onAction) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'toast-action'
+    btn.textContent = actionLabel
+    btn.addEventListener('click', () => { dismiss(); onAction() })
+    el.appendChild(btn)
+  }
+  stack.appendChild(el)
+  setTimeout(dismiss, type === 'error' ? 6500 : (actionLabel ? 9000 : 2200))
+}
+
+function rerenderAll() {
+  renderObservationsTable()
+  renderSitesTable()
+  updateMap()
+  updateTabCounts()
+  updateStats()
+}
+
+function recordsOf(type) {
+  return type === 'observation' ? observations : sites
+}
+
+function findRecord(type, id) {
+  return recordsOf(type).find((r) => String(r.id) === String(id))
+}
+
+/* ------------------------------------------------------------------ */
+/* Nom du validateur (compte partagé : on demande le nom une fois)     */
+/* ------------------------------------------------------------------ */
+
+let nameResolver = null
+
+function renderValidatorBadge() {
+  const el = document.getElementById('validatorBadge')
+  if (!el) return
+  el.textContent = validatorName ? `Validateur : ${validatorName}` : 'Indiquer mon nom'
+  el.title = 'Changer le nom inscrit dans l’historique'
+}
+
+function askValidatorName({ force = false } = {}) {
+  if (validatorName && !force) return Promise.resolve(validatorName)
+  const modal = document.getElementById('nameModal')
+  const input = document.getElementById('nameInput')
+  if (!modal || !input) return Promise.resolve(validatorName || null)
+  input.value = validatorName
+  modal.classList.remove('hidden')
+  setTimeout(() => input.focus(), 30)
+  return new Promise((resolve) => { nameResolver = resolve })
+}
+
+function closeNameModal(value) {
+  document.getElementById('nameModal')?.classList.add('hidden')
+  if (nameResolver) {
+    const r = nameResolver
+    nameResolver = null
+    r(value)
+  }
+}
+
+document.getElementById('nameForm')?.addEventListener('submit', (e) => {
+  e.preventDefault()
+  const value = document.getElementById('nameInput').value.trim().replace(/\s+/g, ' ')
+  if (!value) return
+  validatorName = value
+  localStorage.setItem(NAME_KEY, value)
+  renderValidatorBadge()
+  closeNameModal(value)
+})
+document.getElementById('nameModalCancel')?.addEventListener('click', () => closeNameModal(null))
+
+/* ------------------------------------------------------------------ */
+/* Journal (traçabilité)                                               */
+/* ------------------------------------------------------------------ */
+
+async function detectTracking() {
+  const { error } = await supabase.from('validation_journal').select('id').limit(1)
+  trackingAvailable = !error
+  if (error) console.warn('Journal indisponible (migration de traçabilité non exécutée ?) :', error.message)
+}
+
+async function writeJournal(type, ids, action, changesById = null) {
+  if (!trackingAvailable || !ids.length) return
+  const rows = ids.map((id) => ({
+    table_name: TABLE_OF[type],
+    record_id: String(id),
+    action,
+    author: validatorName || null,
+    changes: changesById ? (changesById[id] ?? null) : null
+  }))
+  const { error } = await supabase.from('validation_journal').insert(rows)
+  if (error) console.error('Journal :', error)
 }
 
 function setLoading(on) {
@@ -301,8 +473,13 @@ function downloadCsv(filename, content) {
 function showApp() {
   loginSection.classList.add('hidden')
   dataSection.classList.remove('hidden')
-  headerActions.innerHTML = '<button type="button" class="btn btn-ghost btn-sm" id="btnLogoutHeader">Fermer la session</button>'
-  document.getElementById('btnLogoutHeader').addEventListener('click', logout)
+  headerActions.innerHTML =
+    '<button type="button" class="btn btn-outline btn-sm validator-badge" id="validatorBadge"></button>' +
+    '<button type="button" class="btn btn-ghost btn-sm" id="btnLogoutHeader">Fermer la session</button>'
+  document.getElementById('btnLogoutHeader').addEventListener('click', () => logout())
+  document.getElementById('validatorBadge').addEventListener('click', () => askValidatorName({ force: true }))
+  renderValidatorBadge()
+  markActivity({ force: true })
   loadData()
 }
 
@@ -314,10 +491,40 @@ function hideApp(message = '') {
   showError(loginError, message)
 }
 
-async function logout() {
+async function logout(message = '') {
+  closeSheet({ force: true })
   await revokeAccess()
-  hideApp()
+  localStorage.removeItem(ACTIVITY_KEY)
+  hideApp(message)
 }
+
+/* ------------------------------------------------------------------ */
+/* Déconnexion après 30 min d'inactivité                               */
+/* ------------------------------------------------------------------ */
+
+let lastActivityWrite = 0
+function markActivity({ force = false } = {}) {
+  const now = Date.now()
+  if (!force && now - lastActivityWrite < 15000) return
+  lastActivityWrite = now
+  localStorage.setItem(ACTIVITY_KEY, String(now))
+}
+
+function inactiveTooLong() {
+  const last = Number(localStorage.getItem(ACTIVITY_KEY) || 0)
+  return last > 0 && Date.now() - last > INACTIVITY_LIMIT_MS
+}
+
+;['pointerdown', 'keydown', 'wheel', 'touchstart', 'mousemove'].forEach((evt) => {
+  window.addEventListener(evt, () => {
+    if (!dataSection.classList.contains('hidden')) markActivity()
+  }, { passive: true })
+})
+
+setInterval(() => {
+  if (dataSection.classList.contains('hidden')) return
+  if (inactiveTooLong()) logout('Session fermée après 30 minutes sans activité.')
+}, 30000)
 
 async function loadData() {
   showDataHint('')
@@ -341,6 +548,7 @@ async function loadData() {
     sitesError = sErr
     if (sErr) console.error('Sites:', sErr)
     sites = sitesError ? [] : (sitesData || [])
+    await detectTracking()
   } finally {
     setLoading(false)
   }
@@ -356,8 +564,13 @@ async function loadData() {
     showDataHint(
       'Aucune donnée visible. Si des lignes existent dans Supabase, vérifiez que votre compte a le rôle admin dans la table profiles (voir README).'
     )
+  } else if (!trackingAvailable) {
+    showDataHint(
+      'Historique désactivé : exécutez une fois supabase/migrations/20261204120000_registre_validation_tracabilite.sql dans le SQL Editor de Supabase pour enregistrer qui valide et qui modifie.'
+    )
   }
 
+  populateFilterOptions()
   renderObservationsTable()
   renderSitesTable()
   updateMap()
@@ -412,14 +625,14 @@ function updateTabCounts() {
   const obsSel = document.getElementById('obsSelectionLabel')
   const obsBar = document.querySelector('.selection-toolbar[data-type="observation"]')
   if (obsSel) obsSel.textContent = selObs > 0
-    ? `${selObs} observation${selObs > 1 ? 's' : ''} surlignée${selObs > 1 ? 's' : ''} sur la carte`
-    : 'Cochez des lignes pour les surligner sur la carte.'
+    ? `${selObs} observation${selObs > 1 ? 's' : ''} cochée${selObs > 1 ? 's' : ''}`
+    : 'Cochez des lignes pour les valider en lot ou les surligner sur la carte.'
   if (obsBar) obsBar.classList.toggle('has-selection', selObs > 0)
   const sitesSel = document.getElementById('sitesSelectionLabel')
   const sitesBar = document.querySelector('.selection-toolbar[data-type="site"]')
   if (sitesSel) sitesSel.textContent = selSites > 0
-    ? `${selSites} site${selSites > 1 ? 's' : ''} surligné${selSites > 1 ? 's' : ''} sur la carte`
-    : 'Cochez des lignes pour les surligner sur la carte.'
+    ? `${selSites} site${selSites > 1 ? 's' : ''} coché${selSites > 1 ? 's' : ''}`
+    : 'Cochez des lignes pour les valider en lot ou les surligner sur la carte.'
   if (sitesBar) sitesBar.classList.toggle('has-selection', selSites > 0)
   updateMapVisibleCount()
 }
@@ -521,241 +734,238 @@ function lightboxNext() {
 }
 
 function rowActions(record, type) {
-  const id = record.id
-  const locate = `<button type="button" class="btn btn-sm btn-outline btn-locate" data-id="${id}" data-type="${type}" title="Voir sur la carte">Carte</button>`
+  const id = escapeHtml(record.id)
+  const open = `<button type="button" class="btn btn-sm btn-outline btn-open" data-id="${id}" data-type="${type}" title="Voir et modifier la fiche">Fiche</button>`
+  const locate = `<button type="button" class="btn btn-sm btn-ghost btn-locate" data-id="${id}" data-type="${type}" title="Voir sur la carte">Carte</button>`
   const validate = record.validated
     ? `<button type="button" class="btn btn-sm btn-ghost btn-unvalidate" data-id="${id}" data-type="${type}" title="Retirer la validation">Retirer</button>`
     : `<button type="button" class="btn btn-sm btn-validate" data-id="${id}" data-type="${type}">Valider</button>`
-  const remove = `<button type="button" class="btn btn-sm btn-danger btn-delete" data-id="${id}" data-type="${type}" title="Supprimer définitivement">Supprimer</button>`
-  return `<td class="cell-actions"><div class="row-actions">${locate}${validate}${remove}</div></td>`
+  return `<td class="cell-actions"><div class="row-actions">${open}${validate}${locate}</div></td>`
 }
 
-function renderObservationsTable() {
-  const filtered = getFilteredObservations()
-  setEmptyState('observation', filtered.length === 0)
-  const columns = [
-    { key: '_select', label: '', type: 'select', dataType: 'observation' },
-    { key: '_action', label: 'Action', type: 'action', action: 'observation', thClass: 'col-actions' },
-    { key: 'validated', label: 'Statut', type: 'validated' },
-    { key: 'nom_espece', label: 'Espèce' },
-    { key: 'date', label: 'Date' },
-    { key: 'site', label: 'Site' },
-    { key: 'protocole', label: 'Protocole' },
-    { key: 'effectif', label: 'Effectif' },
-    { key: 'groupe', label: 'Groupe' },
-    { key: 'stade', label: 'Stade' },
-    { key: 'sexe', label: 'Sexe' },
-    { key: 'observateur', label: 'Observateur' },
-    { key: 'passage', label: 'Passage' },
-    { key: 'presence', label: 'Présence', type: 'bool' },
-    { key: 'photo_url', label: 'Photo', type: 'photo' },
-    { key: 'remarques', label: 'Remarques' },
-    { key: 'latitude', label: 'Lat', type: 'num' },
-    { key: 'longitude', label: 'Lon', type: 'num' },
-    { key: 'created_at', label: 'Saisie', type: 'date' },
-    { key: 'validated_at', label: 'Validé le', type: 'date' }
-  ]
-  theadObservations.innerHTML = '<tr>' + columns.map(c => c.type === 'select' ? '<th class="cell-select"></th>' : `<th class="${c.thClass || ''}">${c.label}</th>`).join('') + '</tr>'
-  tbodyObservations.innerHTML = filtered.map(o => {
-    const id = o.id || ''
-    const checked = selectedObsIds.has(id)
-    const cells = columns.map(c => {
-      if (c.type === 'select') return `<td class="cell-select"><input type="checkbox" class="row-select" data-id="${id}" data-type="observation" ${checked ? 'checked' : ''} aria-label="Sélectionner"></td>`
-      if (c.type === 'photo') {
-        const urls = getPhotoUrls(o)
-        if (!urls.length) return `<td class="cell-photo"><span class="no-photo">—</span></td>`
-        return `<td class="cell-photo"><button type="button" class="cell-photo-btn" data-id="${o.id || ''}" data-type="observation" title="Agrandir">${urls.map((u, i) => `<img src="${u}" alt="" data-index="${i}" />`).join('')}</button></td>`
-      }
-      if (c.type === 'bool') return `<td>${o[c.key] ? 'Oui' : 'Non'}</td>`
-      if (c.type === 'num') return `<td class="cell-numeric">${o[c.key] != null ? Number(o[c.key]).toFixed(5) : '—'}</td>`
-      if (c.type === 'date') return `<td class="cell-date">${formatDate(o[c.key])}</td>`
-      if (c.type === 'validated') return validatedCell(!!o.validated)
-      if (c.type === 'action' && c.action === 'observation') return rowActions(o, 'observation')
-      const val = o[c.key]
-      if (c.key === 'nom_espece') return `<td class="cell-species">${speciesHtml(val)}</td>`
-      if (c.key === 'date') return `<td class="cell-date">${escapeHtml(formatFieldDate(val))}</td>`
-      if (c.key === 'remarques') {
-        const text = val != null && String(val).trim() !== '' ? escapeHtml(val) : '—'
-        return `<td class="cell-notes" title="${val != null ? escapeHtml(val) : ''}">${text}</td>`
-      }
-      return `<td>${val != null && val !== '' ? escapeHtml(val) : '—'}</td>`
+function validatedAtCell(record) {
+  if (!record.validated_at) return '<td class="cell-date">—</td>'
+  const by = record.validated_by ? `<span class="cell-by">par ${escapeHtml(record.validated_by)}</span>` : ''
+  return `<td class="cell-date">${formatDate(record.validated_at)}${by}</td>`
+}
+
+function photoCell(record, type) {
+  const urls = getPhotoUrls(record)
+  if (!urls.length) return `<td class="cell-photo"><span class="no-photo">—</span></td>`
+  return `<td class="cell-photo"><button type="button" class="cell-photo-btn" data-id="${escapeHtml(record.id)}" data-type="${type}" title="Agrandir">${urls.map((u, i) => `<img src="${escapeHtml(u)}" alt="" loading="lazy" data-index="${i}" />`).join('')}</button></td>`
+}
+
+function textCell(val) {
+  return `<td>${val != null && val !== '' ? escapeHtml(val) : '—'}</td>`
+}
+
+/** Colonnes marquées opt: true sont masquées sur téléphone (la fiche les montre toutes). */
+const OBS_COLUMNS = [
+  { key: '_select', type: 'select' },
+  { key: '_action', label: 'Action', type: 'action', thClass: 'col-actions' },
+  { key: 'validated', label: 'Statut', type: 'validated', thClass: 'col-status' },
+  { key: 'nom_espece', label: 'Espèce' },
+  { key: 'date', label: 'Date' },
+  { key: 'site', label: 'Site', opt: true },
+  { key: 'protocole', label: 'Protocole', opt: true },
+  { key: 'effectif', label: 'Effectif', opt: true },
+  { key: 'groupe', label: 'Groupe', opt: true },
+  { key: 'stade', label: 'Stade', opt: true },
+  { key: 'sexe', label: 'Sexe', opt: true },
+  { key: 'observateur', label: 'Observateur', opt: true },
+  { key: 'passage', label: 'Passage', opt: true },
+  { key: 'presence', label: 'Présence', type: 'bool', opt: true },
+  { key: 'photo_url', label: 'Photo', type: 'photo', opt: true },
+  { key: 'remarques', label: 'Remarques', opt: true },
+  { key: 'latitude', label: 'Lat', type: 'num', opt: true },
+  { key: 'longitude', label: 'Lon', type: 'num', opt: true },
+  { key: 'created_at', label: 'Saisie', type: 'date', opt: true },
+  { key: 'validated_at', label: 'Validé', type: 'validatedAt', opt: true }
+]
+
+const SITE_COLUMNS = [
+  { key: '_select', type: 'select' },
+  { key: '_action', label: 'Action', type: 'action', thClass: 'col-actions' },
+  { key: 'validated', label: 'Statut', type: 'validated', thClass: 'col-status' },
+  { key: 'nom_du_site', label: 'Nom du site' },
+  { key: 'date', label: 'Date' },
+  { key: 'protocole', label: 'Protocole', opt: true },
+  { key: 'latitude', label: 'Lat', type: 'num', opt: true },
+  { key: 'longitude', label: 'Lon', type: 'num', opt: true },
+  { key: 'length_meters', label: 'Longueur (m)', type: 'num', opt: true },
+  { key: 'photo_url', label: 'Photo', type: 'photo', opt: true },
+  { key: 'created_at', label: 'Saisie', type: 'date', opt: true },
+  { key: 'validated_at', label: 'Validé', type: 'validatedAt', opt: true }
+]
+
+function cellHtml(c, r, type, selectedSet) {
+  const id = escapeHtml(r.id)
+  switch (c.type) {
+    case 'select':
+      return `<td class="cell-select"><input type="checkbox" class="row-select" data-id="${id}" data-type="${type}" ${selectedSet.has(r.id) ? 'checked' : ''} aria-label="Sélectionner"></td>`
+    case 'action': return rowActions(r, type)
+    case 'validated': return validatedCell(!!r.validated)
+    case 'validatedAt': return validatedAtCell(r)
+    case 'photo': return photoCell(r, type)
+    case 'bool': return `<td>${r[c.key] ? 'Oui' : 'Non'}</td>`
+    case 'num': return `<td class="cell-numeric">${r[c.key] != null && r[c.key] !== '' ? Number(r[c.key]).toFixed(c.key === 'length_meters' ? 1 : 5) : '—'}</td>`
+    case 'date': return `<td class="cell-date">${formatDate(r[c.key])}</td>`
+  }
+  const val = r[c.key]
+  if (c.key === 'nom_espece') return `<td class="cell-species">${speciesHtml(val)}</td>`
+  if (c.key === 'date') return `<td class="cell-date">${escapeHtml(formatFieldDate(val))}</td>`
+  if (c.key === 'remarques') {
+    const text = val != null && String(val).trim() !== '' ? escapeHtml(val) : '—'
+    return `<td class="cell-notes" title="${val != null ? escapeHtml(val) : ''}">${text}</td>`
+  }
+  return textCell(val)
+}
+
+function renderTable(type) {
+  const isObs = type === 'observation'
+  const filtered = isObs ? getFilteredObservations() : getFilteredSites()
+  const columns = isObs ? OBS_COLUMNS : SITE_COLUMNS
+  const selectedSet = isObs ? selectedObsIds : selectedSiteIds
+  const thead = isObs ? theadObservations : theadSites
+  const tbody = isObs ? tbodyObservations : tbodySites
+  setEmptyState(type, filtered.length === 0)
+  const opt = (c) => (c.opt ? ' data-opt="1"' : '')
+  thead.innerHTML = '<tr>' + columns.map((c) => c.type === 'select'
+    ? '<th class="cell-select"></th>'
+    : `<th class="${c.thClass || ''}"${opt(c)}>${c.label}</th>`).join('') + '</tr>'
+  tbody.innerHTML = filtered.map((r) => {
+    const cells = columns.map((c) => {
+      const html = cellHtml(c, r, type, selectedSet)
+      return c.opt ? html.replace('<td', '<td data-opt="1"') : html
     })
-    return '<tr data-id="' + (o.id || '') + '" class="' + (selectedObsIds.has(o.id) ? 'selected' : '') + '">' + cells.join('') + '</tr>'
+    const cls = [selectedSet.has(r.id) ? 'selected' : '', r.validated ? '' : 'is-pending'].join(' ').trim()
+    return `<tr data-id="${escapeHtml(r.id)}" data-type="${type}" class="${cls}">${cells.join('')}</tr>`
   }).join('')
-  tbodyObservations.querySelectorAll('.row-select[data-type="observation"]').forEach(cb => {
-    cb.addEventListener('change', () => {
-      const id = cb.dataset.id
-      if (cb.checked) selectedObsIds.add(id); else selectedObsIds.delete(id)
-      cb.closest('tr').classList.toggle('selected', cb.checked)
-      updateMap()
-      updateTabCounts()
-    })
-  })
-  tbodyObservations.querySelectorAll('.btn-locate').forEach(btn => {
-    btn.addEventListener('click', () => focusRecord(btn.dataset.type, btn.dataset.id))
-  })
-  tbodyObservations.querySelectorAll('.btn-validate').forEach(btn => {
-    btn.addEventListener('click', () => validateRow(btn.dataset.id, 'observation'))
-  })
-  tbodyObservations.querySelectorAll('.btn-unvalidate').forEach(btn => {
-    btn.addEventListener('click', () => unvalidateRow(btn.dataset.id, 'observation'))
-  })
-  tbodyObservations.querySelectorAll('.btn-delete').forEach(btn => {
-    btn.addEventListener('click', () => openDeleteModal(btn.dataset.id, btn.dataset.type))
-  })
-  tbodyObservations.querySelectorAll('.cell-photo-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id
-      const type = btn.dataset.type
-      const record = type === 'observation' ? observations.find(x => x.id === id) : sites.find(x => x.id === id)
-      const urls = record ? getPhotoUrls(record) : []
-      const img = btn.querySelector('img')
-      const index = img ? parseInt(img.dataset.index, 10) : 0
-      if (urls.length) openLightbox(urls, isNaN(index) ? 0 : index)
-    })
-  })
-  tbodyObservations.querySelectorAll('.cell-photo img').forEach((img) => {
-    img.addEventListener('error', () => {
-      const btn = img.closest('.cell-photo-btn')
-      if (btn && btn.dataset.id && btn.dataset.type) handlePhotoLoadError(btn.dataset.id, btn.dataset.type, img.src)
-    })
-  })
 }
 
-function renderSitesTable() {
-  const filtered = getFilteredSites()
-  setEmptyState('site', filtered.length === 0)
-  const columns = [
-    { key: '_select', label: '', type: 'select', dataType: 'site' },
-    { key: '_action', label: 'Action', type: 'action', action: 'site', thClass: 'col-actions' },
-    { key: 'validated', label: 'Statut', type: 'validated' },
-    { key: 'nom_du_site', label: 'Nom du site' },
-    { key: 'date', label: 'Date' },
-    { key: 'protocole', label: 'Protocole' },
-    { key: 'latitude', label: 'Lat', type: 'num' },
-    { key: 'longitude', label: 'Lon', type: 'num' },
-    { key: 'length_meters', label: 'Longueur (m)', type: 'num' },
-    { key: 'photo_url', label: 'Photo', type: 'photo' },
-    { key: 'created_at', label: 'Saisie', type: 'date' },
-    { key: 'validated_at', label: 'Validé le', type: 'date' }
-  ]
-  theadSites.innerHTML = '<tr>' + columns.map(c => c.type === 'select' ? '<th class="cell-select"></th>' : `<th class="${c.thClass || ''}">${c.label}</th>`).join('') + '</tr>'
-  tbodySites.innerHTML = filtered.map(s => {
-    const id = s.id || ''
-    const checked = selectedSiteIds.has(id)
-    const cells = columns.map(c => {
-      if (c.type === 'select') return `<td class="cell-select"><input type="checkbox" class="row-select" data-id="${id}" data-type="site" ${checked ? 'checked' : ''} aria-label="Sélectionner"></td>`
-      if (c.type === 'photo') {
-        const urls = getPhotoUrls(s)
-        if (!urls.length) return `<td class="cell-photo"><span class="no-photo">—</span></td>`
-        return `<td class="cell-photo"><button type="button" class="cell-photo-btn" data-id="${s.id || ''}" data-type="site" title="Agrandir">${urls.map((u, i) => `<img src="${u}" alt="" data-index="${i}" />`).join('')}</button></td>`
+function renderObservationsTable() { renderTable('observation') }
+function renderSitesTable() { renderTable('site') }
+
+/** Un seul écouteur par tableau (délégation) au lieu d'un par bouton. */
+function bindTableEvents(tbody, type) {
+  tbody.addEventListener('change', (e) => {
+    const cb = e.target.closest('.row-select')
+    if (!cb) return
+    const set = type === 'observation' ? selectedObsIds : selectedSiteIds
+    const record = findRecord(type, cb.dataset.id)
+    if (!record) return
+    if (cb.checked) set.add(record.id); else set.delete(record.id)
+    cb.closest('tr').classList.toggle('selected', cb.checked)
+    updateMap()
+    updateTabCounts()
+  })
+  tbody.addEventListener('click', (e) => {
+    const btn = e.target.closest('button')
+    if (btn) {
+      const id = btn.dataset.id
+      if (btn.classList.contains('btn-open')) openSheet(type, id)
+      else if (btn.classList.contains('btn-locate')) focusRecord(type, id)
+      else if (btn.classList.contains('btn-validate')) setValidated(type, [id], true)
+      else if (btn.classList.contains('btn-unvalidate')) setValidated(type, [id], false)
+      else if (btn.classList.contains('cell-photo-btn')) {
+        const record = findRecord(type, id)
+        const urls = record ? getPhotoUrls(record) : []
+        const img = e.target.closest('img')
+        const index = img ? parseInt(img.dataset.index, 10) : 0
+        if (urls.length) openLightbox(urls, isNaN(index) ? 0 : index)
       }
-      if (c.type === 'num') return `<td class="cell-numeric">${s[c.key] != null ? Number(s[c.key]).toFixed(c.key === 'length_meters' ? 1 : 5) : '—'}</td>`
-      if (c.type === 'date') return `<td class="cell-date">${formatDate(s[c.key])}</td>`
-      if (c.type === 'validated') return validatedCell(!!s.validated)
-      if (c.type === 'action' && c.action === 'site') return rowActions(s, 'site')
-      if (c.key === 'date') return `<td class="cell-date">${escapeHtml(formatFieldDate(s[c.key]))}</td>`
-      if (c.key === 'nom_du_site') return `<td>${s[c.key] != null && s[c.key] !== '' ? escapeHtml(s[c.key]) : '—'}</td>`
-      return `<td>${s[c.key] != null && s[c.key] !== '' ? escapeHtml(s[c.key]) : '—'}</td>`
-    })
-    return '<tr data-id="' + (s.id || '') + '" class="' + (selectedSiteIds.has(s.id) ? 'selected' : '') + '">' + cells.join('') + '</tr>'
-  }).join('')
-  tbodySites.querySelectorAll('.row-select[data-type="site"]').forEach(cb => {
-    cb.addEventListener('change', () => {
-      const id = cb.dataset.id
-      if (cb.checked) selectedSiteIds.add(id); else selectedSiteIds.delete(id)
-      cb.closest('tr').classList.toggle('selected', cb.checked)
-      updateMap()
-      updateTabCounts()
-    })
+      return
+    }
+    if (e.target.closest('input, a, label')) return
+    // Clic ailleurs sur la ligne : ouvre la fiche.
+    const tr = e.target.closest('tr[data-id]')
+    if (tr) openSheet(type, tr.dataset.id)
   })
-  tbodySites.querySelectorAll('.btn-locate').forEach(btn => {
-    btn.addEventListener('click', () => focusRecord(btn.dataset.type, btn.dataset.id))
-  })
-  tbodySites.querySelectorAll('.btn-validate').forEach(btn => {
-    btn.addEventListener('click', () => validateRow(btn.dataset.id, 'site'))
-  })
-  tbodySites.querySelectorAll('.btn-unvalidate').forEach(btn => {
-    btn.addEventListener('click', () => unvalidateRow(btn.dataset.id, 'site'))
-  })
-  tbodySites.querySelectorAll('.btn-delete').forEach(btn => {
-    btn.addEventListener('click', () => openDeleteModal(btn.dataset.id, btn.dataset.type))
-  })
-  tbodySites.querySelectorAll('.cell-photo-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id
-      const type = btn.dataset.type
-      const record = type === 'observation' ? observations.find(x => x.id === id) : sites.find(x => x.id === id)
-      const urls = record ? getPhotoUrls(record) : []
-      const img = btn.querySelector('img')
-      const index = img ? parseInt(img.dataset.index, 10) : 0
-      if (urls.length) openLightbox(urls, isNaN(index) ? 0 : index)
-    })
-  })
-  tbodySites.querySelectorAll('.cell-photo img').forEach((img) => {
-    img.addEventListener('error', () => {
-      const btn = img.closest('.cell-photo-btn')
-      if (btn && btn.dataset.id && btn.dataset.type) handlePhotoLoadError(btn.dataset.id, btn.dataset.type, img.src)
-    })
-  })
+  tbody.addEventListener('error', (e) => {
+    const img = e.target
+    if (!(img instanceof HTMLImageElement)) return
+    const btn = img.closest('.cell-photo-btn')
+    if (btn && btn.dataset.id) handlePhotoLoadError(findRecord(type, btn.dataset.id)?.id, type, img.getAttribute('src'))
+  }, true)
 }
 
-async function validateRow(id, type) {
-  const table = type === 'observation' ? 'observations' : 'observation_sites'
-  const { error } = await supabase
-    .from(table)
-    .update({ validated: true, validated_at: new Date().toISOString() })
-    .eq('id', id)
-  if (error) {
+/**
+ * Valide ou retire la validation de plusieurs lignes d'un coup.
+ * Propose « Annuler » dans le toast : remet chaque ligne dans son état précédent.
+ */
+async function setValidated(type, ids, validated, { undo = true } = {}) {
+  const targets = ids.map((id) => findRecord(type, id)).filter((r) => r && !!r.validated !== validated)
+  if (!targets.length) {
+    showToast(validated ? 'Déjà validé.' : 'Rien à retirer.', 'error')
+    return
+  }
+  if (validated && trackingAvailable && !(await askValidatorName())) return
+  const now = new Date().toISOString()
+  const payload = validated
+    ? { validated: true, validated_at: now }
+    : { validated: false, validated_at: null }
+  if (trackingAvailable) payload.validated_by = validated ? validatorName : null
+  const before = targets.map((r) => ({ id: r.id, validated: !!r.validated, validated_at: r.validated_at ?? null, validated_by: r.validated_by ?? null }))
+  const idList = targets.map((r) => r.id)
+  const { data, error } = await supabase.from(TABLE_OF[type]).update(payload).in('id', idList).select('id')
+  if (error || !data || data.length === 0) {
     console.error('Validation:', error)
-    showToast('Échec de la validation', 'error')
+    showToast(validated ? 'Échec de la validation.' : 'Échec du retrait.', 'error')
     return
   }
-  if (type === 'observation') {
-    const o = observations.find(x => x.id === id)
-    if (o) { o.validated = true; o.validated_at = new Date().toISOString() }
-  } else {
-    const s = sites.find(x => x.id === id)
-    if (s) { s.validated = true; s.validated_at = new Date().toISOString() }
-  }
-  renderObservationsTable()
-  renderSitesTable()
-  updateMap()
-  updateTabCounts()
-  updateStats()
-  showToast(type === 'observation' ? 'Observation validée' : 'Site validé', 'success')
-  const tbody = type === 'observation' ? tbodyObservations : tbodySites
-  const row = tbody?.querySelector(`tr[data-id="${id}"]`)
-  if (row) {
-    row.classList.add('row-flash')
-    setTimeout(() => row.classList.remove('row-flash'), 700)
-  }
+  const done = new Set(data.map((d) => String(d.id)))
+  targets.forEach((r) => { if (done.has(String(r.id))) Object.assign(r, payload) })
+  writeJournal(type, idList.filter((id) => done.has(String(id))), validated ? 'validation' : 'retrait')
+  rerenderAll()
+  refreshSheetIfOpen()
+  const n = done.size
+  const noun = type === 'observation' ? `observation${n > 1 ? 's' : ''}` : `site${n > 1 ? 's' : ''}`
+  const verb = validated
+    ? (type === 'observation' ? `validée${n > 1 ? 's' : ''}` : `validé${n > 1 ? 's' : ''}`)
+    : `retirée${n > 1 ? 's' : ''} de la validation`
+  const message = `${n} ${noun} ${verb}`
+  if (!undo) { showToast(message); return }
+  showToast(message, 'success', { actionLabel: 'Annuler', onAction: () => restoreValidation(type, before) })
+  idList.forEach((id) => {
+    const row = (type === 'observation' ? tbodyObservations : tbodySites)?.querySelector(`tr[data-id="${CSS.escape(String(id))}"]`)
+    if (row) {
+      row.classList.add('row-flash')
+      setTimeout(() => row.classList.remove('row-flash'), 700)
+    }
+  })
 }
 
-async function unvalidateRow(id, type) {
-  const table = type === 'observation' ? 'observations' : 'observation_sites'
-  const { error } = await supabase
-    .from(table)
-    .update({ validated: false, validated_at: null })
-    .eq('id', id)
-  if (error) {
-    console.error('Retrait validation:', error)
-    showToast('Échec du retrait', 'error')
-    return
+/** Remet l'état de validation précédent (regroupe les lignes qui avaient le même état). */
+async function restoreValidation(type, before) {
+  const groups = new Map()
+  before.forEach((b) => {
+    const state = { validated: b.validated, validated_at: b.validated_at }
+    if (trackingAvailable) state.validated_by = b.validated_by
+    const key = JSON.stringify(state)
+    if (!groups.has(key)) groups.set(key, { state, ids: [] })
+    groups.get(key).ids.push(b.id)
+  })
+  for (const { state, ids } of groups.values()) {
+    const { error } = await supabase.from(TABLE_OF[type]).update(state).in('id', ids)
+    if (error) {
+      console.error('Annulation:', error)
+      showToast('Impossible d’annuler.', 'error')
+      return
+    }
+    ids.forEach((id) => { const r = findRecord(type, id); if (r) Object.assign(r, state) })
+    writeJournal(type, ids, state.validated ? 'validation' : 'retrait')
   }
-  if (type === 'observation') {
-    const o = observations.find(x => x.id === id)
-    if (o) { o.validated = false; o.validated_at = null }
-  } else {
-    const s = sites.find(x => x.id === id)
-    if (s) { s.validated = false; s.validated_at = null }
-  }
-  renderObservationsTable()
-  renderSitesTable()
-  updateMap()
-  updateTabCounts()
-  updateStats()
-  showToast('Validation retirée', 'success')
+  rerenderAll()
+  refreshSheetIfOpen()
+  showToast('Action annulée')
+}
+
+function validateSelection(type, validated) {
+  const set = type === 'observation' ? selectedObsIds : selectedSiteIds
+  const visible = type === 'observation' ? getFilteredObservations() : getFilteredSites()
+  const ids = visible.filter((r) => set.has(r.id)).map((r) => r.id)
+  if (!ids.length) return
+  setValidated(type, ids, validated)
 }
 
 function selectAllObservation() {
@@ -832,6 +1042,7 @@ function observationPopup(o, inferred) {
     <div class="popup-line">${escapeHtml(o.observateur || 'Observateur non renseigné')}</div>
     ${popupStatus(o.validated)}
     ${inferred ? '<div class="popup-inferred">Position reprise du site</div>' : ''}
+    <button type="button" class="popup-open" data-type="observation" data-id="${escapeHtml(o.id)}">Ouvrir la fiche</button>
   </div>`
 }
 
@@ -843,6 +1054,7 @@ function sitePopup(s, linear) {
     <div class="popup-line">${escapeHtml(formatFieldDate(s.date))}${s.protocole ? ' · ' + escapeHtml(s.protocole) : ''}</div>
     ${linear ? `<div class="popup-line">Longueur : ${escapeHtml(length)}</div>` : ''}
     ${popupStatus(s.validated)}
+    <button type="button" class="popup-open" data-type="site" data-id="${escapeHtml(s.id)}">Ouvrir la fiche</button>
   </div>`
 }
 
@@ -922,6 +1134,10 @@ function updateMap() {
       })
     }
     window.addEventListener('resize', () => mapInstance && mapInstance.invalidateSize())
+    mapInstance.on('popupopen', (e) => {
+      const btn = e.popup.getElement()?.querySelector('.popup-open')
+      if (btn) btn.addEventListener('click', () => openSheet(btn.dataset.type, btn.dataset.id))
+    })
   }
 
   clusterGroupObs.clearLayers()
@@ -1238,26 +1454,89 @@ function updateSearchSuggestions() {
   }
 }
 
-function exportCsv(validatedOnly = false) {
-  const obsKeys = ['id', 'date', 'protocole', 'passage', 'site', 'presence', 'groupe', 'nom_espece', 'effectif', 'stade', 'sexe', 'remarques', 'latitude', 'longitude', 'observateur', 'user_id', 'photo_url', 'validated', 'validated_at', 'created_at']
-  const siteKeys = ['id', 'date', 'protocole', 'nom_du_site', 'latitude', 'longitude', 'user_id', 'photo_url', 'validated', 'validated_at', 'created_at', 'path_coordinates', 'length_meters']
-  const allCols = ['type', ...new Set([...obsKeys, ...siteKeys])]
+const OBS_CSV_KEYS = ['id', 'date', 'protocole', 'passage', 'site', 'presence', 'groupe', 'nom_espece', 'effectif', 'stade', 'sexe', 'remarques', 'latitude', 'longitude', 'observateur', 'user_id', 'photo_url', 'validated', 'validated_at', 'validated_by', 'created_at', 'updated_at']
+const SITE_CSV_KEYS = ['id', 'date', 'protocole', 'nom_du_site', 'latitude', 'longitude', 'user_id', 'photo_url', 'validated', 'validated_at', 'validated_by', 'created_at', 'updated_at', 'path_coordinates', 'length_meters']
+
+/** Jeux d'export proposés dans la fenêtre « Exporter en CSV ». */
+function exportSets() {
+  return {
+    view: { label: 'Vue actuelle', hint: 'statut, filtres et recherche appliqués', obs: getFilteredObservations(), sites: getFilteredSites() },
+    validated: { label: 'Données validées', hint: 'toutes les données validées', obs: observations.filter((o) => o.validated), sites: sites.filter((x) => x.validated) },
+    all: { label: 'Tout', hint: 'toutes les données', obs: observations, sites }
+  }
+}
+
+function exportCsv(setKey) {
+  const set = exportSets()[setKey]
+  if (!set) return
+  const allCols = ['type', ...new Set([...OBS_CSV_KEYS, ...SITE_CSV_KEYS])]
   const rows = []
-  const obsList = validatedOnly ? observations.filter(o => o.validated) : observations
-  const sitesList = validatedOnly ? sites.filter(s => s.validated) : sites
-  obsList.forEach(o => {
-    const r = ['observation']
-    allCols.slice(1).forEach(k => r.push(escapeCsvCell(k === 'nom_espece' && o[k] != null ? formatSpecies(o[k]) : o[k])))
-    rows.push(r)
+  set.obs.forEach((o) => {
+    rows.push(['observation', ...allCols.slice(1).map((k) => escapeCsvCell(k === 'nom_espece' && o[k] != null ? formatSpecies(o[k]) : o[k]))])
   })
-  sitesList.forEach(s => {
-    const r = ['site']
-    allCols.slice(1).forEach(k => r.push(escapeCsvCell(s[k])))
-    rows.push(r)
+  set.sites.forEach((x) => {
+    rows.push(['site', ...allCols.slice(1).map((k) => escapeCsvCell(typeof x[k] === 'object' && x[k] !== null ? JSON.stringify(x[k]) : x[k]))])
   })
-  const content = [allCols.map(escapeCsvCell).join(','), ...rows.map(r => r.join(','))].join('\r\n')
-  const suffix = validatedOnly ? 'validees' : 'donnees'
+  const content = [allCols.map(escapeCsvCell).join(','), ...rows.map((r) => r.join(','))].join('\r\n')
+  const suffix = { view: 'selection', validated: 'validees', all: 'donnees' }[setKey]
   downloadCsv(`cen-corse-${suffix}-${new Date().toISOString().slice(0, 10)}.csv`, content)
+  showToast(`${set.obs.length + set.sites.length} ligne${set.obs.length + set.sites.length > 1 ? 's' : ''} exportée${set.obs.length + set.sites.length > 1 ? 's' : ''}`)
+}
+
+/* ------------------------------------------------------------------ */
+/* Barre de filtres                                                    */
+/* ------------------------------------------------------------------ */
+
+function fillSelect(el, values, allLabel, current) {
+  if (!el) return
+  const counts = new Map()
+  values.forEach((v) => { if (v) counts.set(v, (counts.get(v) || 0) + 1) })
+  const sorted = [...counts.keys()].sort((x, y) => x.localeCompare(y, 'fr'))
+  if (current && !counts.has(current)) sorted.unshift(current)
+  el.innerHTML = `<option value="">${allLabel}</option>` +
+    sorted.map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}${counts.has(v) ? ` (${counts.get(v)})` : ''}</option>`).join('')
+  el.value = current || ''
+}
+
+function populateFilterOptions() {
+  fillSelect(document.getElementById('fObservateur'), observations.map((o) => o.observateur), 'Tous', filters.observateur)
+  fillSelect(document.getElementById('fGroupe'), observations.map((o) => o.groupe), 'Tous', filters.groupe)
+  fillSelect(document.getElementById('fProtocole'), [...observations, ...sites].map((r) => r.protocole), 'Tous', filters.protocole)
+  fillSelect(document.getElementById('fSite'), [...observations.map((o) => o.site), ...sites.map((x) => x.nom_du_site)], 'Tous', filters.site)
+}
+
+function applyFiltersChange() {
+  renderObservationsTable()
+  renderSitesTable()
+  updateMap()
+  updateTabCounts()
+  updateSearchSuggestions()
+  const n = activeFilterCount()
+  const badge = document.getElementById('filtersCount')
+  if (badge) {
+    badge.textContent = n ? `${n} actif${n > 1 ? 's' : ''}` : ''
+    badge.classList.toggle('hidden', !n)
+  }
+}
+
+function bindFilters() {
+  const map = { fDateFrom: 'from', fDateTo: 'to', fObservateur: 'observateur', fGroupe: 'groupe', fProtocole: 'protocole', fSite: 'site' }
+  Object.entries(map).forEach(([id, key]) => {
+    const el = document.getElementById(id)
+    if (!el) return
+    el.addEventListener('change', () => {
+      filters[key] = el.value
+      applyFiltersChange()
+    })
+  })
+  document.getElementById('fReset')?.addEventListener('click', () => {
+    Object.keys(filters).forEach((k) => { filters[k] = '' })
+    Object.keys(map).forEach((id) => { const el = document.getElementById(id); if (el) el.value = '' })
+    applyFiltersChange()
+  })
+  // Sur téléphone, la barre de filtres est repliée au départ.
+  const panel = document.getElementById('filtersPanel')
+  if (panel && window.matchMedia('(max-width: 760px)').matches) panel.open = false
 }
 
 function setupTabs() {
@@ -1317,43 +1596,42 @@ if (togglePasswordBtn) {
   })
 }
 
-let pendingExportValidated = null
+document.getElementById('btnExport')?.addEventListener('click', openExportModal)
 
-btnExportAll.addEventListener('click', () => openExportModal(false))
-btnExportValidated.addEventListener('click', () => openExportModal(true))
-
-function openExportModal(validatedOnly) {
+function openExportModal() {
   const overlay = document.getElementById('exportModal')
-  const message = document.getElementById('exportModalMessage')
-  const btnConfirm = document.getElementById('exportModalConfirm')
-  const btnCancel = document.getElementById('exportModalCancel')
-  if (!overlay || !message) return
-  pendingExportValidated = validatedOnly
-  if (validatedOnly) {
-    message.textContent = 'Exporter uniquement les données validées en fichier .csv ?'
-  } else {
-    message.textContent = 'Exporter toutes les données en fichier .csv ?'
-  }
+  const box = document.getElementById('exportChoices')
+  if (!overlay || !box) return
+  const sets = exportSets()
+  const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`
+  box.innerHTML = Object.entries(sets).map(([key, set], i) => `
+    <label class="export-choice">
+      <input type="radio" name="exportSet" value="${key}" ${i === 0 ? 'checked' : ''} />
+      <span class="export-choice-text">
+        <strong>${set.label}</strong>
+        <span>${plural(set.obs.length, 'observation')} · ${plural(set.sites.length, 'site')} — ${set.hint}</span>
+      </span>
+    </label>`).join('')
   overlay.classList.remove('hidden')
 }
 
 function closeExportModal() {
-  const overlay = document.getElementById('exportModal')
-  if (overlay) overlay.classList.add('hidden')
-  pendingExportValidated = null
+  document.getElementById('exportModal')?.classList.add('hidden')
 }
 
 function confirmExportModal() {
-  if (pendingExportValidated !== null) {
-    exportCsv(pendingExportValidated)
-    closeExportModal()
-  }
+  const choice = document.querySelector('input[name="exportSet"]:checked')
+  if (choice) exportCsv(choice.value)
+  closeExportModal()
 }
 
 setupTabs()
 
 bindSearchAndMapControls()
 bindSelectionToolbar()
+bindFilters()
+bindTableEvents(tbodyObservations, 'observation')
+bindTableEvents(tbodySites, 'site')
 
 const btnRefresh = document.getElementById('btnRefresh')
 if (btnRefresh) btnRefresh.addEventListener('click', () => loadData())
@@ -1367,9 +1645,7 @@ if (sessionStorage.getItem(MAP_VIS_KEY) === '0') setMapVisible(false, { persist:
 let pendingDelete = null
 
 function openDeleteModal(id, type) {
-  const record = type === 'observation'
-    ? observations.find((x) => x.id === id)
-    : sites.find((x) => x.id === id)
+  const record = findRecord(type, id)
   const label = type === 'observation'
     ? (record?.nom_espece || 'cette observation')
     : (record?.nom_du_site || 'ce site')
@@ -1394,21 +1670,26 @@ async function confirmDeleteModal() {
   const table = type === 'observation' ? 'observations' : 'observation_sites'
   const confirmBtn = document.getElementById('deleteModalConfirm')
   if (confirmBtn) confirmBtn.disabled = true
-  const { data, error } = await supabase.from(table).delete().eq('id', id).select('id')
+  const record = findRecord(type, id)
+  const snapshot = record ? { ...record } : null
+  const { data, error } = await supabase.from(table).delete().eq('id', snapshot?.id ?? id).select('id')
   if (confirmBtn) confirmBtn.disabled = false
   if (error || !data || data.length === 0) {
     console.error('Suppression:', error)
     showToast('Suppression refusée par la base : votre compte doit avoir le rôle admin.', 'error')
     return
   }
+  // Copie complète de la ligne dans le journal : permet de la retrouver si la suppression était une erreur.
+  if (snapshot) writeJournal(type, [snapshot.id], 'suppression', { [snapshot.id]: { ligne_supprimee: { avant: snapshot, apres: null } } })
   if (type === 'observation') {
-    observations = observations.filter((o) => o.id !== id)
-    selectedObsIds.delete(id)
+    observations = observations.filter((o) => String(o.id) !== String(id))
+    selectedObsIds.delete(snapshot?.id ?? id)
   } else {
-    sites = sites.filter((s) => s.id !== id)
-    selectedSiteIds.delete(id)
+    sites = sites.filter((s) => String(s.id) !== String(id))
+    selectedSiteIds.delete(snapshot?.id ?? id)
   }
   closeDeleteModal()
+  if (sheetState && String(sheetState.id) === String(id)) closeSheet({ force: true })
   renderObservationsTable()
   renderSitesTable()
   updateMap()
@@ -1425,6 +1706,10 @@ function bindSelectionToolbar() {
   if (byId('btnSiteSelectAll')) byId('btnSiteSelectAll').addEventListener('click', selectAllSite)
   if (byId('btnSiteDeselectAll')) byId('btnSiteDeselectAll').addEventListener('click', deselectAllSite)
   if (byId('btnSiteInvert')) byId('btnSiteInvert').addEventListener('click', invertSelectionSite)
+  byId('btnObsValidateSel')?.addEventListener('click', () => validateSelection('observation', true))
+  byId('btnObsUnvalidateSel')?.addEventListener('click', () => validateSelection('observation', false))
+  byId('btnSiteValidateSel')?.addEventListener('click', () => validateSelection('site', true))
+  byId('btnSiteUnvalidateSel')?.addEventListener('click', () => validateSelection('site', false))
   if (byId('btnZoomToSelection')) byId('btnZoomToSelection').addEventListener('click', () => {
     updateMap()
     zoomMapToSelection()
@@ -1445,4 +1730,444 @@ if (deleteModalConfirm) deleteModalConfirm.addEventListener('click', confirmDele
 if (deleteModalCancel) deleteModalCancel.addEventListener('click', closeDeleteModal)
 if (deleteModal) deleteModal.addEventListener('click', (e) => { if (e.target === deleteModal) closeDeleteModal() })
 
-enterIfAdmin()
+/* ------------------------------------------------------------------ */
+/* Fiche détaillée : voir, corriger, valider, historique               */
+/* ------------------------------------------------------------------ */
+
+const OBS_FIELDS = [
+  { key: 'groupe', label: 'Groupe', kind: 'select', options: GROUPE_OPTIONS },
+  { key: 'nom_espece', label: 'Espèce', kind: 'species', wide: true },
+  { key: 'date', label: 'Date d’observation', kind: 'date' },
+  { key: 'site', label: 'Site', kind: 'text', suggest: () => sites.map((s) => s.nom_du_site).concat(observations.map((o) => o.site)) },
+  { key: 'protocole', label: 'Protocole', kind: 'select', options: PROTOCOLE_OPTIONS },
+  { key: 'passage', label: 'Passage', kind: 'text' },
+  { key: 'effectif', label: 'Effectif', kind: 'text' },
+  { key: 'stade', label: 'Stade', kind: 'select', options: STADE_OPTIONS, allowEmpty: true },
+  { key: 'sexe', label: 'Sexe', kind: 'select', options: SEXE_OPTIONS, allowEmpty: true },
+  { key: 'observateur', label: 'Observateur', kind: 'text', suggest: () => observations.map((o) => o.observateur) },
+  { key: 'presence', label: 'Présence constatée', kind: 'bool' },
+  { key: 'remarques', label: 'Remarques', kind: 'textarea', wide: true },
+  { key: 'latitude', label: 'Latitude', kind: 'number' },
+  { key: 'longitude', label: 'Longitude', kind: 'number' }
+]
+
+const SITE_FIELDS = [
+  { key: 'nom_du_site', label: 'Nom du site', kind: 'text', wide: true },
+  { key: 'date', label: 'Date', kind: 'date' },
+  { key: 'protocole', label: 'Protocole', kind: 'select', options: PROTOCOLE_OPTIONS },
+  { key: 'latitude', label: 'Latitude', kind: 'number' },
+  { key: 'longitude', label: 'Longitude', kind: 'number' }
+]
+
+const FIELD_LABELS = Object.fromEntries([...OBS_FIELDS, ...SITE_FIELDS].map((f) => [f.key, f.label]))
+
+let sheetState = null // { type, id }
+let sheetMap = null
+let sheetMarker = null
+let sheetLine = null
+let speciesByGroup = null
+let speciesLoading = null
+
+function sheetFields(type) {
+  return type === 'observation' ? OBS_FIELDS : SITE_FIELDS
+}
+
+function isLinearSite(record) {
+  return parsePath(record && record.path_coordinates).length >= 2
+}
+
+function normalizeText(s) {
+  return String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+}
+
+function uniqueSorted(values) {
+  return [...new Set(values.filter(Boolean).map(String))].sort((a, b) => a.localeCompare(b, 'fr'))
+}
+
+function fieldInputHtml(f, record) {
+  const id = `sf_${f.key}`
+  const raw = record[f.key]
+  const val = raw == null ? '' : String(raw)
+  switch (f.kind) {
+    case 'select': {
+      const opts = [...f.options]
+      if (val && !opts.includes(val)) opts.unshift(val)
+      return `<select id="${id}" name="${f.key}">
+        ${f.allowEmpty || !val ? '<option value="">—</option>' : ''}
+        ${opts.map((o) => `<option value="${escapeHtml(o)}" ${o === val ? 'selected' : ''}>${escapeHtml(o === 'POPReptile' ? 'POP Reptile' : o === 'POPAmphibien' ? 'POP Amphibien' : o)}</option>`).join('')}
+      </select>`
+    }
+    case 'species':
+      return `<input type="text" id="${id}" name="${f.key}" value="${escapeHtml(val)}" list="speciesSuggestions" placeholder="Tapez un nom français ou latin…" />
+        <datalist id="speciesSuggestions"></datalist>
+        <span class="field-help" id="speciesHelp">Choisissez le groupe puis tapez quelques lettres.</span>`
+    case 'date': {
+      const day = dayOf(val)
+      if (val && !day) return `<input type="text" id="${id}" name="${f.key}" value="${escapeHtml(val)}" />`
+      return `<input type="date" id="${id}" name="${f.key}" value="${day}" />`
+    }
+    case 'bool':
+      return `<label class="check-field"><input type="checkbox" id="${id}" name="${f.key}" ${raw ? 'checked' : ''} /> Oui</label>`
+    case 'textarea':
+      return `<textarea id="${id}" name="${f.key}" rows="3">${escapeHtml(val)}</textarea>`
+    case 'number':
+      return `<input type="number" step="any" inputmode="decimal" id="${id}" name="${f.key}" value="${escapeHtml(val)}" />`
+    default: {
+      const listId = f.suggest ? `list_${f.key}` : ''
+      const list = f.suggest ? `<datalist id="${listId}">${uniqueSorted(f.suggest()).map((v) => `<option value="${escapeHtml(v)}">`).join('')}</datalist>` : ''
+      return `<input type="text" id="${id}" name="${f.key}" value="${escapeHtml(val)}" ${listId ? `list="${listId}"` : ''} />${list}`
+    }
+  }
+}
+
+/** Valeur saisie dans le formulaire, convertie dans le type de la colonne. */
+function readField(f, record) {
+  const el = document.getElementById(`sf_${f.key}`)
+  if (!el) return record[f.key]
+  if (f.kind === 'bool') return el.checked
+  const v = el.value.trim()
+  if (f.kind === 'number') {
+    if (v === '') return null
+    const n = parseFloat(v.replace(',', '.'))
+    return Number.isFinite(n) ? n : record[f.key]
+  }
+  if (f.kind === 'date' && el.type === 'date') {
+    const orig = record[f.key]
+    // Garde la valeur d'origine (avec l'heure éventuelle) si le jour n'a pas changé.
+    if (dayOf(orig) === v) return orig
+    return v || null
+  }
+  if (v === '' && (record[f.key] == null || record[f.key] === '')) return record[f.key]
+  return v === '' ? null : v
+}
+
+function sameValue(a, b) {
+  if (a == null && b == null) return true
+  if (typeof a === 'number' || typeof b === 'number') return Number(a) === Number(b)
+  if (typeof a === 'boolean' || typeof b === 'boolean') return !!a === !!b
+  return String(a ?? '') === String(b ?? '')
+}
+
+function collectChanges() {
+  if (!sheetState) return {}
+  const record = findRecord(sheetState.type, sheetState.id)
+  if (!record) return {}
+  const changes = {}
+  sheetFields(sheetState.type).forEach((f) => {
+    if (sheetState.type === 'site' && isLinearSite(record) && (f.key === 'latitude' || f.key === 'longitude')) return
+    const next = readField(f, record)
+    if (!sameValue(record[f.key], next)) changes[f.key] = { avant: record[f.key] ?? null, apres: next }
+  })
+  return changes
+}
+
+function updateSaveButton() {
+  const btn = document.getElementById('sheetSave')
+  if (!btn) return
+  const n = Object.keys(collectChanges()).length
+  btn.disabled = n === 0
+  btn.textContent = n ? `Enregistrer (${n})` : 'Enregistrer'
+}
+
+function renderSheetHeader(record, type) {
+  const kicker = document.getElementById('sheetKicker')
+  const title = document.getElementById('sheetTitle')
+  const status = document.getElementById('sheetStatus')
+  const toggle = document.getElementById('sheetToggleValidation')
+  if (kicker) kicker.textContent = type === 'observation' ? 'Observation' : (isLinearSite(record) ? 'Transect' : 'Site')
+  if (title) title.innerHTML = type === 'observation'
+    ? (record.nom_espece ? speciesHtml(record.nom_espece) : 'Espèce non renseignée')
+    : escapeHtml(record.nom_du_site || 'Site sans nom')
+  if (status) {
+    const by = record.validated_by ? ` par ${escapeHtml(record.validated_by)}` : ''
+    status.innerHTML = record.validated
+      ? `<span class="status-pill yes">Validée</span> le ${escapeHtml(formatDate(record.validated_at))}${by}`
+      : '<span class="status-pill no">À valider</span>'
+  }
+  if (toggle) {
+    toggle.textContent = record.validated ? 'Retirer la validation' : 'Valider'
+    toggle.className = record.validated ? 'btn btn-outline' : 'btn btn-validate'
+  }
+}
+
+function renderSheetForm(record, type) {
+  const form = document.getElementById('sheetForm')
+  if (!form) return
+  const linear = type === 'site' && isLinearSite(record)
+  const fields = sheetFields(type).filter((f) => !(linear && (f.key === 'latitude' || f.key === 'longitude')))
+  form.innerHTML = fields.map((f) => `
+    <div class="form-field ${f.wide ? 'is-wide' : ''}">
+      <label for="sf_${f.key}">${f.label}</label>
+      ${fieldInputHtml(f, record)}
+    </div>`).join('') +
+    `<p class="form-meta">Saisie le ${escapeHtml(formatDate(record.created_at))}${record.updated_at ? ` · modifiée le ${escapeHtml(formatDate(record.updated_at))}` : ''}</p>`
+  updateSaveButton()
+  if (type === 'observation') updateSpeciesSuggestions()
+}
+
+function renderSheetPhotos(record) {
+  const box = document.getElementById('sheetPhotos')
+  if (!box) return
+  const urls = getPhotoUrls(record)
+  box.classList.toggle('hidden', !urls.length)
+  box.innerHTML = urls.map((u, i) => `<button type="button" class="sheet-photo" data-index="${i}"><img src="${escapeHtml(u)}" alt="Photo ${i + 1}" /></button>`).join('')
+}
+
+function renderSheetMap(record, type) {
+  const el = document.getElementById('sheetMap')
+  const hint = document.getElementById('sheetMapHint')
+  if (!el || typeof L === 'undefined') return
+  if (!sheetMap) {
+    sheetMap = L.map(el, { scrollWheelZoom: true, attributionControl: false })
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(sheetMap)
+    sheetMap.on('click', (e) => {
+      // Clic sur la carte : place ou déplace le point (pas pour un transect).
+      if (!sheetState || sheetLine) return
+      placeSheetMarker(e.latlng, { fromUser: true })
+    })
+  }
+  if (sheetMarker) { sheetMap.removeLayer(sheetMarker); sheetMarker = null }
+  if (sheetLine) { sheetMap.removeLayer(sheetLine); sheetLine = null }
+
+  const linear = type === 'site' && isLinearSite(record)
+  if (linear) {
+    const path = parsePath(record.path_coordinates)
+    sheetLine = L.polyline(path, { color: '#9a6700', weight: 5 }).addTo(sheetMap)
+    if (hint) hint.textContent = 'Tracé du transect (non modifiable ici).'
+    setTimeout(() => { sheetMap.invalidateSize(); sheetMap.fitBounds(sheetLine.getBounds().pad(0.3)) }, 60)
+    return
+  }
+  const pos = toLatLng(record.latitude, record.longitude)
+  if (pos) {
+    placeSheetMarker(L.latLng(pos[0], pos[1]))
+    if (hint) hint.textContent = 'Déplacez le point pour corriger la position.'
+    setTimeout(() => { sheetMap.invalidateSize(); sheetMap.setView(pos, 15) }, 60)
+  } else {
+    if (hint) hint.textContent = 'Pas de coordonnées : cliquez sur la carte pour placer le point.'
+    setTimeout(() => { sheetMap.invalidateSize(); sheetMap.setView(CORSICA_CENTER, 8) }, 60)
+  }
+}
+
+function placeSheetMarker(latlng, { fromUser = false } = {}) {
+  if (!sheetMap) return
+  if (!sheetMarker) {
+    sheetMarker = L.marker(latlng, { draggable: true }).addTo(sheetMap)
+    sheetMarker.on('dragend', () => writeLatLngInputs(sheetMarker.getLatLng()))
+  } else {
+    sheetMarker.setLatLng(latlng)
+  }
+  const hint = document.getElementById('sheetMapHint')
+  if (hint) hint.textContent = 'Déplacez le point ou cliquez sur la carte pour corriger la position.'
+  if (fromUser) writeLatLngInputs(latlng)
+}
+
+function writeLatLngInputs(latlng) {
+  const lat = document.getElementById('sf_latitude')
+  const lng = document.getElementById('sf_longitude')
+  if (lat) lat.value = latlng.lat.toFixed(6)
+  if (lng) lng.value = latlng.lng.toFixed(6)
+  updateSaveButton()
+}
+
+const ACTION_LABELS = { validation: 'Validée', retrait: 'Validation retirée', modification: 'Modifiée', suppression: 'Supprimée' }
+
+function formatChangeValue(v) {
+  if (v == null || v === '') return '(vide)'
+  if (typeof v === 'boolean') return v ? 'Oui' : 'Non'
+  if (typeof v === 'object') return 'ligne complète'
+  return String(v)
+}
+
+async function loadSheetHistory(record, type) {
+  const list = document.getElementById('sheetHistory')
+  if (!list) return
+  const base = [`<li><span class="history-when">${escapeHtml(formatDate(record.created_at))}</span> Saisie sur le terrain${record.observateur ? ` par ${escapeHtml(record.observateur)}` : ''}</li>`]
+  if (!trackingAvailable) {
+    list.innerHTML = base.join('') + '<li class="history-off">Historique détaillé désactivé : migration de traçabilité à exécuter dans Supabase.</li>'
+    return
+  }
+  list.innerHTML = base.join('') + '<li class="history-off">Chargement…</li>'
+  const { data, error } = await supabase
+    .from('validation_journal')
+    .select('created_at, action, author, changes')
+    .eq('table_name', TABLE_OF[type])
+    .eq('record_id', String(record.id))
+    .order('created_at', { ascending: true })
+  if (!sheetState || String(sheetState.id) !== String(record.id)) return
+  if (error) {
+    list.innerHTML = base.join('') + `<li class="history-off">Historique illisible : ${escapeHtml(error.message)}</li>`
+    return
+  }
+  const items = (data || []).map((h) => {
+    const changes = h.changes && typeof h.changes === 'object'
+      ? Object.entries(h.changes).map(([k, c]) => `<li><strong>${escapeHtml(FIELD_LABELS[k] || k)}</strong> : ${escapeHtml(formatChangeValue(c && c.avant))} → ${escapeHtml(formatChangeValue(c && c.apres))}</li>`).join('')
+      : ''
+    return `<li><span class="history-when">${escapeHtml(formatDate(h.created_at))}</span> ${ACTION_LABELS[h.action] || escapeHtml(h.action)}${h.author ? ` par ${escapeHtml(h.author)}` : ''}${changes ? `<ul class="history-changes">${changes}</ul>` : ''}</li>`
+  })
+  list.innerHTML = base.concat(items).join('')
+}
+
+function openSheet(type, id) {
+  const record = findRecord(type, id)
+  if (!record) return
+  if (sheetState && !closeSheet()) return
+  sheetState = { type, id: record.id }
+  const overlay = document.getElementById('sheet')
+  overlay.classList.remove('hidden')
+  overlay.setAttribute('aria-hidden', 'false')
+  document.body.classList.add('sheet-open')
+  renderSheetHeader(record, type)
+  renderSheetPhotos(record)
+  renderSheetForm(record, type)
+  renderSheetMap(record, type)
+  loadSheetHistory(record, type)
+  document.querySelectorAll('tr.is-open').forEach((tr) => tr.classList.remove('is-open'))
+  document.querySelector(`tr[data-type="${type}"][data-id="${CSS.escape(String(record.id))}"]`)?.classList.add('is-open')
+  if (type === 'observation') ensureSpeciesLoaded()
+}
+
+/** Retourne false si l'utilisateur garde la fiche ouverte (modifications non enregistrées). */
+function closeSheet({ force = false } = {}) {
+  if (!sheetState) return true
+  if (!force && Object.keys(collectChanges()).length && !window.confirm('Abandonner les modifications non enregistrées ?')) return false
+  sheetState = null
+  const overlay = document.getElementById('sheet')
+  overlay?.classList.add('hidden')
+  overlay?.setAttribute('aria-hidden', 'true')
+  document.body.classList.remove('sheet-open')
+  document.querySelectorAll('tr.is-open').forEach((tr) => tr.classList.remove('is-open'))
+  return true
+}
+
+/** Après une validation ou un retrait : met à jour l'en-tête et l'historique sans effacer une saisie en cours. */
+function refreshSheetIfOpen() {
+  if (!sheetState) return
+  const record = findRecord(sheetState.type, sheetState.id)
+  if (!record) { closeSheet({ force: true }); return }
+  renderSheetHeader(record, sheetState.type)
+  if (!Object.keys(collectChanges()).length) renderSheetForm(record, sheetState.type)
+  loadSheetHistory(record, sheetState.type)
+}
+
+async function saveSheet() {
+  if (!sheetState) return
+  const { type, id } = sheetState
+  const record = findRecord(type, id)
+  const changes = collectChanges()
+  const keys = Object.keys(changes)
+  if (!record || !keys.length) return
+  if (trackingAvailable && !(await askValidatorName())) return
+  const payload = Object.fromEntries(keys.map((k) => [k, changes[k].apres]))
+  if (trackingAvailable) payload.updated_at = new Date().toISOString()
+  const btn = document.getElementById('sheetSave')
+  if (btn) btn.disabled = true
+  const { data, error } = await supabase.from(TABLE_OF[type]).update(payload).eq('id', record.id).select()
+  if (error || !data || !data.length) {
+    console.error('Modification:', error)
+    showToast('Enregistrement refusé' + (error ? ` : ${error.message}` : '.'), 'error')
+    updateSaveButton()
+    return
+  }
+  Object.assign(record, data[0])
+  await writeJournal(type, [record.id], 'modification', { [record.id]: changes })
+  populateFilterOptions()
+  rerenderAll()
+  renderSheetHeader(record, type)
+  renderSheetForm(record, type)
+  renderSheetMap(record, type)
+  loadSheetHistory(record, type)
+  showToast(keys.length > 1 ? `${keys.length} champs corrigés` : `${FIELD_LABELS[keys[0]] || keys[0]} corrigé`)
+}
+
+/* Suggestions d'espèces : référentiel de l'app (chargé à la première fiche ouverte). */
+function ensureSpeciesLoaded() {
+  if (speciesByGroup || speciesLoading) return speciesLoading
+  speciesLoading = fetch('taxon/species-by-group.json')
+    .then((r) => (r.ok ? r.json() : {}))
+    .catch(() => ({}))
+    .then((json) => {
+      speciesByGroup = json || {}
+      updateSpeciesSuggestions()
+    })
+  return speciesLoading
+}
+
+function updateSpeciesSuggestions() {
+  const input = document.getElementById('sf_nom_espece')
+  const list = document.getElementById('speciesSuggestions')
+  const help = document.getElementById('speciesHelp')
+  if (!input || !list) return
+  const groupe = document.getElementById('sf_groupe')?.value || ''
+  const q = normalizeText(input.value.trim())
+  const fromData = observations.filter((o) => !groupe || o.groupe === groupe).map((o) => o.nom_espece)
+  const local = [...(CORSE_SPECIES[groupe] || (groupe ? [] : Object.values(CORSE_SPECIES).flat())), ...fromData]
+  const ref = speciesByGroup ? (groupe ? (speciesByGroup[groupe] || []) : []) : []
+  const pool = uniqueSorted(local).concat(ref)
+  const seen = new Set()
+  const matches = []
+  for (const name of pool) {
+    if (!name || seen.has(name)) continue
+    if (q && !normalizeText(name).includes(q)) continue
+    seen.add(name)
+    matches.push(name)
+    if (matches.length >= 40) break
+  }
+  list.innerHTML = matches.map((v) => `<option value="${escapeHtml(v)}">`).join('')
+  if (help) {
+    help.textContent = !speciesByGroup
+      ? 'Chargement du référentiel des espèces…'
+      : (groupe ? `${matches.length >= 40 ? '40+' : matches.length} suggestion${matches.length > 1 ? 's' : ''} pour « ${groupe} ».` : 'Choisissez le groupe pour voir tout le référentiel.')
+  }
+}
+
+function bindSheet() {
+  const overlay = document.getElementById('sheet')
+  const form = document.getElementById('sheetForm')
+  overlay?.addEventListener('click', (e) => { if (e.target === overlay) closeSheet() })
+  document.getElementById('sheetClose')?.addEventListener('click', () => closeSheet())
+  form?.addEventListener('submit', (e) => { e.preventDefault(); saveSheet() })
+  form?.addEventListener('input', (e) => {
+    if (e.target.id === 'sf_nom_espece') updateSpeciesSuggestions()
+    if ((e.target.id === 'sf_latitude' || e.target.id === 'sf_longitude') && sheetMap) {
+      const pos = toLatLng(document.getElementById('sf_latitude')?.value, document.getElementById('sf_longitude')?.value)
+      if (pos) { placeSheetMarker(L.latLng(pos[0], pos[1])); sheetMap.panTo(pos) }
+    }
+    updateSaveButton()
+  })
+  form?.addEventListener('change', (e) => {
+    if (e.target.id === 'sf_groupe') updateSpeciesSuggestions()
+    updateSaveButton()
+  })
+  document.getElementById('sheetToggleValidation')?.addEventListener('click', () => {
+    if (!sheetState) return
+    const record = findRecord(sheetState.type, sheetState.id)
+    if (record) setValidated(sheetState.type, [record.id], !record.validated)
+  })
+  document.getElementById('sheetDelete')?.addEventListener('click', () => {
+    if (sheetState) openDeleteModal(sheetState.id, sheetState.type)
+  })
+  document.getElementById('sheetPhotos')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.sheet-photo')
+    if (!btn || !sheetState) return
+    const record = findRecord(sheetState.type, sheetState.id)
+    if (record) openLightbox(getPhotoUrls(record), parseInt(btn.dataset.index, 10) || 0)
+  })
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !sheetState) return
+    if (!document.getElementById('lightbox')?.classList.contains('hidden')) return
+    if (!document.getElementById('deleteModal')?.classList.contains('hidden')) return
+    closeSheet()
+  })
+}
+
+bindSheet()
+
+// Session restée ouverte mais abandonnée depuis plus de 30 min : on la ferme avant d'entrer.
+if (inactiveTooLong()) {
+  revokeAccess().then(() => {
+    localStorage.removeItem(ACTIVITY_KEY)
+    hideApp('Session fermée après 30 minutes sans activité.')
+  })
+} else {
+  enterIfAdmin()
+}

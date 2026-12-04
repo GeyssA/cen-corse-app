@@ -5,11 +5,18 @@ Page HTML autonome pour **visualiser** et **valider** les données naturalistes 
 ## Fonctionnalités
 
 - **Accès** : un seul mot de passe, celui du compte Supabase partagé `registre-validation@cen-corse.org` (rôle `admin` dans `profiles`). L'email est fixé dans `app.js` (`VALIDATION_EMAIL`).
-- **Observations** : tableau avec toutes les colonnes, photo, date d’encodage, statut validé, bouton « Valider ».
-- **Sites** : tableau avec colonnes, photo, longueur (sites linéaires), bouton « Valider ».
-- **Carte** : fond OpenStreetMap, marqueurs pour les observations et sites, tracés pour les sites linéaires (POP Reptile).
-- **Export CSV** : « Exporter tout » ou « Exporter validées » (données validées uniquement).
-- **Fermer la session** : revient à l'écran de saisie du code.
+- **Nom du validateur** : demandé une fois (gardé sur l'ordinateur), inscrit à chaque validation et modification. Modifiable via le bouton « Validateur » en haut.
+- **Observations / Sites** : tableaux, statut, photo ; clic sur une ligne = fiche détaillée.
+- **Fiche détaillée** : photos, mini-carte (déplacer le point corrige la position), tous les champs modifiables (espèce avec suggestions du référentiel de l'app, groupe, date, site, stade, sexe…), boutons Valider / Retirer / Supprimer, historique.
+- **Validation en lot** : cocher des lignes puis « Valider la sélection » ; le message propose « Annuler ».
+- **Filtres** : dates, observateur, groupe, protocole, site ; ils s'appliquent aux tableaux, à la carte et à l'export « Vue actuelle ».
+- **Export CSV** : vue actuelle, données validées ou tout.
+- **Traçabilité** : table `validation_journal` (qui, quand, quels champs avant → après, copie des lignes supprimées).
+  Nécessite `supabase/migrations/20261204120000_registre_validation_tracabilite.sql` (à exécuter une fois).
+- **Sécurité** : session fermée après 30 minutes sans activité.
+- **Téléphone / tablette** : colonnes secondaires masquées, fiche en plein écran.
+- **Référentiel d'espèces** : `public/taxon/species-by-group.json` est copié par le workflow dans `taxon/`.
+  En local, copiez-le dans `validation-web/taxon/` (ignoré par git).
 
 ## Configuration locale
 

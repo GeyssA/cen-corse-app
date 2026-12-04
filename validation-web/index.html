@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
-  <link rel="stylesheet" href="style.css?v=20261204" />
+  <link rel="stylesheet" href="style.css?v=20261204c" />
 </head>
 <body>
   <div id="app">
@@ -105,10 +105,25 @@
             </select>
             <button type="button" class="btn btn-outline btn-sm" id="btnShowMap">Afficher la carte</button>
             <button type="button" class="btn btn-outline btn-sm" id="btnRefresh" title="Recharger les données">Actualiser</button>
-            <button type="button" class="btn btn-outline btn-sm" id="btnExportValidated" title="Exporter uniquement les données validées">CSV validé</button>
-            <button type="button" class="btn btn-outline btn-sm" id="btnExportAll" title="Exporter toutes les données en .csv">CSV complet</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnExport" title="Télécharger un fichier .csv">Exporter CSV</button>
           </div>
         </div>
+
+        <details class="filters" id="filtersPanel" open>
+          <summary>
+            <span class="filters-title">Filtres</span>
+            <span class="filters-count hidden" id="filtersCount"></span>
+          </summary>
+          <div class="filters-grid">
+            <label class="filter-field"><span>Du</span><input type="date" id="fDateFrom" /></label>
+            <label class="filter-field"><span>Au</span><input type="date" id="fDateTo" /></label>
+            <label class="filter-field"><span>Observateur</span><select id="fObservateur"></select></label>
+            <label class="filter-field"><span>Groupe</span><select id="fGroupe"></select></label>
+            <label class="filter-field"><span>Protocole</span><select id="fProtocole"></select></label>
+            <label class="filter-field"><span>Site / secteur</span><select id="fSite"></select></label>
+            <button type="button" class="btn btn-ghost btn-sm filters-reset" id="fReset">Réinitialiser</button>
+          </div>
+        </details>
 
         <p id="dataHint" class="data-hint hidden" role="status"></p>
 
@@ -139,10 +154,14 @@
                     <button type="button" class="btn btn-outline btn-sm" id="btnShowObsOnMap">Cadrer sur la carte</button>
                   </div>
                   <div class="selection-toolbar" data-type="observation">
-                    <span class="selection-label" id="obsSelectionLabel">Cochez des lignes pour les surligner sur la carte.</span>
+                    <span class="selection-label" id="obsSelectionLabel">Cochez des lignes pour les valider en lot ou les surligner sur la carte.</span>
                     <button type="button" class="btn btn-ghost btn-sm" id="btnObsSelectAll">Tout cocher</button>
                     <button type="button" class="btn btn-ghost btn-sm" id="btnObsDeselectAll">Effacer</button>
                     <button type="button" class="btn btn-ghost btn-sm" id="btnObsInvert">Inverser</button>
+                    <span class="batch-actions">
+                      <button type="button" class="btn btn-validate btn-sm" id="btnObsValidateSel">Valider la sélection</button>
+                      <button type="button" class="btn btn-outline btn-sm" id="btnObsUnvalidateSel">Retirer la validation</button>
+                    </span>
                   </div>
                 </div>
                 <div class="table-shell">
@@ -179,10 +198,14 @@
                     <button type="button" class="btn btn-outline btn-sm" id="btnShowSitesOnMap">Cadrer sur la carte</button>
                   </div>
                   <div class="selection-toolbar" data-type="site">
-                    <span class="selection-label" id="sitesSelectionLabel">Cochez des lignes pour les surligner sur la carte.</span>
+                    <span class="selection-label" id="sitesSelectionLabel">Cochez des lignes pour les valider en lot ou les surligner sur la carte.</span>
                     <button type="button" class="btn btn-ghost btn-sm" id="btnSiteSelectAll">Tout cocher</button>
                     <button type="button" class="btn btn-ghost btn-sm" id="btnSiteDeselectAll">Effacer</button>
                     <button type="button" class="btn btn-ghost btn-sm" id="btnSiteInvert">Inverser</button>
+                    <span class="batch-actions">
+                      <button type="button" class="btn btn-validate btn-sm" id="btnSiteValidateSel">Valider la sélection</button>
+                      <button type="button" class="btn btn-outline btn-sm" id="btnSiteUnvalidateSel">Retirer la validation</button>
+                    </span>
                   </div>
                 </div>
                 <div class="table-shell">
@@ -273,13 +296,56 @@
 
   <div id="exportModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
     <div class="modal export-modal">
-      <h2 id="exportModalTitle" class="modal-title">Exporter</h2>
-      <p class="modal-message" id="exportModalMessage"></p>
+      <h2 id="exportModalTitle" class="modal-title">Exporter en CSV</h2>
+      <div class="export-choices" id="exportChoices"></div>
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" id="exportModalCancel">Annuler</button>
         <button type="button" class="btn btn-primary" id="exportModalConfirm">Télécharger le CSV</button>
       </div>
     </div>
+  </div>
+
+  <div id="nameModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="nameModalTitle">
+    <form class="modal" id="nameForm">
+      <h2 id="nameModalTitle" class="modal-title">Qui valide ?</h2>
+      <p class="modal-message">Votre nom est inscrit à côté de chaque validation et modification. Il est gardé sur cet ordinateur.</p>
+      <input type="text" id="nameInput" class="text-input" placeholder="Prénom Nom" autocomplete="name" maxlength="60" required />
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="nameModalCancel">Annuler</button>
+        <button type="submit" class="btn btn-primary">Continuer</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="sheet" class="sheet-overlay hidden" aria-hidden="true">
+    <aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <header class="sheet-head">
+        <div class="sheet-head-text">
+          <p class="sheet-kicker" id="sheetKicker"></p>
+          <h2 class="sheet-title" id="sheetTitle"></h2>
+          <p class="sheet-status" id="sheetStatus"></p>
+        </div>
+        <button type="button" class="sheet-close" id="sheetClose" aria-label="Fermer la fiche">×</button>
+      </header>
+      <div class="sheet-body">
+        <div class="sheet-photos" id="sheetPhotos"></div>
+        <div class="sheet-map-wrap">
+          <div id="sheetMap" class="sheet-map"></div>
+          <p class="sheet-map-hint" id="sheetMapHint"></p>
+        </div>
+        <form id="sheetForm" class="sheet-form" autocomplete="off"></form>
+        <section class="sheet-history">
+          <h3>Historique</h3>
+          <ol id="sheetHistory" class="history-list"></ol>
+        </section>
+      </div>
+      <footer class="sheet-foot">
+        <button type="button" class="btn btn-danger btn-sm" id="sheetDelete">Supprimer</button>
+        <span class="sheet-foot-spacer"></span>
+        <button type="button" class="btn btn-outline" id="sheetToggleValidation"></button>
+        <button type="submit" form="sheetForm" class="btn btn-primary" id="sheetSave" disabled>Enregistrer</button>
+      </footer>
+    </aside>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
@@ -297,6 +363,6 @@
         '</div></div>');
     }
   </script>
-  <script type="module" src="app.js?v=20261204"></script>
+  <script type="module" src="app.js?v=20261204c"></script>
 </body>
 </html>
