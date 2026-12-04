@@ -42,18 +42,12 @@
           <h2>Accès au registre</h2>
           <p class="gate-hint">Consultez les observations et les sites saisis sur le terrain, repérez-les sur la carte, puis validez-les.</p>
           <form id="loginForm" class="gate-form">
-            <label for="loginEmail">Email du compte CEN Corse</label>
-            <input type="email" id="loginEmail" autocomplete="username" placeholder="prenom.nom@cen-corse.org" required />
             <label for="loginPassword">Mot de passe</label>
-            <input type="password" id="loginPassword" autocomplete="current-password" placeholder="••••••••" required />
+            <input type="password" id="loginPassword" autocomplete="current-password" placeholder="••••••••" required autofocus />
             <p id="loginError" class="gate-error" aria-live="polite"></p>
             <button type="submit" class="btn btn-primary btn-block" id="loginSubmit">
-              <span>Se connecter</span>
+              <span>Entrer</span>
             </button>
-            <button type="button" class="btn btn-ghost btn-block" id="loginGoogle">
-              <span>Continuer avec Google</span>
-            </button>
-            <p class="gate-hint">Accès réservé aux comptes administrateurs de l’app.</p>
           </form>
         </div>
       </section>

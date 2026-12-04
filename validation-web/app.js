@@ -10,6 +10,9 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY || SUPABASE_URL.includes('VOTRE') || SUP
 
 const supabase = createClient(SUPABASE_URL || '', SUPABASE_ANON_KEY || '')
 
+// Compte Supabase partagé du registre (rôle admin dans profiles) : la page ne demande que son mot de passe.
+const VALIDATION_EMAIL = 'registre-validation@cen-corse.org'
+
 const CORSICA_CENTER = [42.1, 9.1]
 
 let observations = []
@@ -31,9 +34,7 @@ const loginSection = document.getElementById('loginSection')
 const dataSection = document.getElementById('dataSection')
 const headerActions = document.getElementById('headerActions')
 const loginForm = document.getElementById('loginForm')
-const loginEmailInput = document.getElementById('loginEmail')
 const loginPasswordInput = document.getElementById('loginPassword')
-const loginGoogleBtn = document.getElementById('loginGoogle')
 const loginError = document.getElementById('loginError')
 const loginSubmit = document.getElementById('loginSubmit')
 const btnExportAll = document.getElementById('btnExportAll')
@@ -1280,33 +1281,20 @@ async function enterIfAdmin() {
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault()
   showError(loginError, '')
-  const email = loginEmailInput.value.trim()
   const password = loginPasswordInput.value
-  if (!email || !password) {
-    showError(loginError, 'Renseignez votre email et votre mot de passe.')
+  if (!password) {
+    showError(loginError, 'Saisissez le mot de passe.')
     return
   }
   loginSubmit.disabled = true
-  const { error } = await supabase.auth.signInWithPassword({ email, password })
+  const { error } = await supabase.auth.signInWithPassword({ email: VALIDATION_EMAIL, password })
   loginSubmit.disabled = false
   if (error) {
-    showError(loginError, 'Connexion impossible : ' + (error.message || 'identifiants incorrects.'))
+    showError(loginError, 'Mot de passe incorrect.')
     return
   }
   await enterIfAdmin()
 })
-
-if (loginGoogleBtn) {
-  loginGoogleBtn.addEventListener('click', async () => {
-    showError(loginError, '')
-    // L'URL de cette page doit figurer dans Supabase > Authentication > URL Configuration > Redirect URLs.
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: window.location.origin + window.location.pathname },
-    })
-    if (error) showError(loginError, 'Connexion Google impossible : ' + error.message)
-  })
-}
 
 let pendingExportValidated = null
 
