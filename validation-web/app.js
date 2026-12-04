@@ -626,13 +626,13 @@ function updateTabCounts() {
   const obsBar = document.querySelector('.selection-toolbar[data-type="observation"]')
   if (obsSel) obsSel.textContent = selObs > 0
     ? `${selObs} observation${selObs > 1 ? 's' : ''} cochée${selObs > 1 ? 's' : ''}`
-    : 'Cochez des lignes pour les valider en lot ou les surligner sur la carte.'
+    : 'Cochez des lignes pour les valider ou supprimer en lot, ou les surligner sur la carte.'
   if (obsBar) obsBar.classList.toggle('has-selection', selObs > 0)
   const sitesSel = document.getElementById('sitesSelectionLabel')
   const sitesBar = document.querySelector('.selection-toolbar[data-type="site"]')
   if (sitesSel) sitesSel.textContent = selSites > 0
     ? `${selSites} site${selSites > 1 ? 's' : ''} coché${selSites > 1 ? 's' : ''}`
-    : 'Cochez des lignes pour les valider en lot ou les surligner sur la carte.'
+    : 'Cochez des lignes pour les valider ou supprimer en lot, ou les surligner sur la carte.'
   if (sitesBar) sitesBar.classList.toggle('has-selection', selSites > 0)
   updateMapVisibleCount()
 }
@@ -1644,17 +1644,29 @@ if (sessionStorage.getItem(MAP_VIS_KEY) === '0') setMapVisible(false, { persist:
 
 let pendingDelete = null
 
-function openDeleteModal(id, type) {
-  const record = findRecord(type, id)
-  const label = type === 'observation'
-    ? (record?.nom_espece || 'cette observation')
-    : (record?.nom_du_site || 'ce site')
-  pendingDelete = { id, type }
+/** Ouvre la confirmation de suppression pour une ou plusieurs lignes (ids : identifiant ou tableau). */
+function openDeleteModal(ids, type) {
+  const list = (Array.isArray(ids) ? ids : [ids]).map((id) => findRecord(type, id)).filter(Boolean)
+  if (!list.length) return
+  pendingDelete = { ids: list.map((r) => r.id), type }
+  const n = list.length
+  const title = document.getElementById('deleteModalTitle')
   const message = document.getElementById('deleteModalMessage')
+  const confirmBtn = document.getElementById('deleteModalConfirm')
+  if (title) title.textContent = n > 1 ? `Supprimer ${n} ${type === 'observation' ? 'observations' : 'sites'}` : 'Supprimer'
+  if (confirmBtn) confirmBtn.textContent = n > 1 ? `Supprimer les ${n}` : 'Supprimer'
   if (message) {
-    message.textContent = type === 'observation'
-      ? `Supprimer définitivement l’observation « ${label} » ? Cette action est irréversible.`
-      : `Supprimer définitivement le site « ${label} » ? Cette action est irréversible.`
+    if (n === 1) {
+      const r = list[0]
+      const label = type === 'observation' ? (r.nom_espece || 'cette observation') : (r.nom_du_site || 'ce site')
+      message.textContent = type === 'observation'
+        ? `Supprimer définitivement l’observation « ${label} » ? Cette action est irréversible.`
+        : `Supprimer définitivement le site « ${label} » ? Cette action est irréversible.`
+    } else {
+      const names = list.slice(0, 5).map((r) => (type === 'observation' ? r.nom_espece : r.nom_du_site) || '(sans nom)')
+      const more = n > 5 ? ` et ${n - 5} autre${n - 5 > 1 ? 's' : ''}` : ''
+      message.textContent = `Supprimer définitivement ces ${n} ${type === 'observation' ? 'observations' : 'sites'} (${names.join(', ')}${more}) ? Cette action est irréversible.`
+    }
   }
   document.getElementById('deleteModal')?.classList.remove('hidden')
 }
@@ -1666,37 +1678,46 @@ function closeDeleteModal() {
 
 async function confirmDeleteModal() {
   if (!pendingDelete) return
-  const { id, type } = pendingDelete
-  const table = type === 'observation' ? 'observations' : 'observation_sites'
+  const { ids, type } = pendingDelete
   const confirmBtn = document.getElementById('deleteModalConfirm')
   if (confirmBtn) confirmBtn.disabled = true
-  const record = findRecord(type, id)
-  const snapshot = record ? { ...record } : null
-  const { data, error } = await supabase.from(table).delete().eq('id', snapshot?.id ?? id).select('id')
+  const snapshots = ids.map((id) => findRecord(type, id)).filter(Boolean).map((r) => ({ ...r }))
+  const { data, error } = await supabase.from(TABLE_OF[type]).delete().in('id', ids).select('id')
   if (confirmBtn) confirmBtn.disabled = false
   if (error || !data || data.length === 0) {
     console.error('Suppression:', error)
     showToast('Suppression refusée par la base : votre compte doit avoir le rôle admin.', 'error')
     return
   }
-  // Copie complète de la ligne dans le journal : permet de la retrouver si la suppression était une erreur.
-  if (snapshot) writeJournal(type, [snapshot.id], 'suppression', { [snapshot.id]: { ligne_supprimee: { avant: snapshot, apres: null } } })
-  if (type === 'observation') {
-    observations = observations.filter((o) => String(o.id) !== String(id))
-    selectedObsIds.delete(snapshot?.id ?? id)
-  } else {
-    sites = sites.filter((s) => String(s.id) !== String(id))
-    selectedSiteIds.delete(snapshot?.id ?? id)
-  }
+  const deleted = new Set(data.map((d) => String(d.id)))
+  const gone = snapshots.filter((s) => deleted.has(String(s.id)))
+  // Copie complète de chaque ligne dans le journal : permet de la retrouver si la suppression était une erreur.
+  writeJournal(type, gone.map((s) => s.id), 'suppression',
+    Object.fromEntries(gone.map((s) => [s.id, { ligne_supprimee: { avant: s, apres: null } }])))
+  const set = type === 'observation' ? selectedObsIds : selectedSiteIds
+  gone.forEach((s) => set.delete(s.id))
+  if (type === 'observation') observations = observations.filter((o) => !deleted.has(String(o.id)))
+  else sites = sites.filter((s) => !deleted.has(String(s.id)))
   closeDeleteModal()
-  if (sheetState && String(sheetState.id) === String(id)) closeSheet({ force: true })
-  renderObservationsTable()
-  renderSitesTable()
-  updateMap()
-  updateTabCounts()
-  updateStats()
-  showToast(type === 'observation' ? 'Observation supprimée' : 'Site supprimé')
+  if (sheetState && deleted.has(String(sheetState.id))) closeSheet({ force: true })
+  populateFilterOptions()
+  rerenderAll()
+  const n = gone.length
+  const failed = ids.length - n
+  showToast(
+    (type === 'observation' ? `${n} observation${n > 1 ? 's' : ''} supprimée${n > 1 ? 's' : ''}` : `${n} site${n > 1 ? 's' : ''} supprimé${n > 1 ? 's' : ''}`) +
+      (failed ? ` · ${failed} refusée${failed > 1 ? 's' : ''} par la base` : ''),
+    failed ? 'error' : 'success'
+  )
 }
+
+function deleteSelection(type) {
+  const set = type === 'observation' ? selectedObsIds : selectedSiteIds
+  const visible = type === 'observation' ? getFilteredObservations() : getFilteredSites()
+  const ids = visible.filter((r) => set.has(r.id)).map((r) => r.id)
+  if (ids.length) openDeleteModal(ids, type)
+}
+
 
 function bindSelectionToolbar() {
   const byId = (id) => document.getElementById(id)
@@ -1710,6 +1731,8 @@ function bindSelectionToolbar() {
   byId('btnObsUnvalidateSel')?.addEventListener('click', () => validateSelection('observation', false))
   byId('btnSiteValidateSel')?.addEventListener('click', () => validateSelection('site', true))
   byId('btnSiteUnvalidateSel')?.addEventListener('click', () => validateSelection('site', false))
+  byId('btnObsDeleteSel')?.addEventListener('click', () => deleteSelection('observation'))
+  byId('btnSiteDeleteSel')?.addEventListener('click', () => deleteSelection('site'))
   if (byId('btnZoomToSelection')) byId('btnZoomToSelection').addEventListener('click', () => {
     updateMap()
     zoomMapToSelection()

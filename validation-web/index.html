@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
-  <link rel="stylesheet" href="style.css?v=20261204d" />
+  <link rel="stylesheet" href="style.css?v=20261204e" />
 </head>
 <body>
   <div id="app">
@@ -154,13 +154,14 @@
                     <button type="button" class="btn btn-outline btn-sm" id="btnShowObsOnMap">Cadrer sur la carte</button>
                   </div>
                   <div class="selection-toolbar" data-type="observation">
-                    <span class="selection-label" id="obsSelectionLabel">Cochez des lignes pour les valider en lot ou les surligner sur la carte.</span>
+                    <span class="selection-label" id="obsSelectionLabel">Cochez des lignes pour les valider ou supprimer en lot, ou les surligner sur la carte.</span>
                     <button type="button" class="btn btn-ghost btn-sm" id="btnObsSelectAll">Tout cocher</button>
                     <button type="button" class="btn btn-ghost btn-sm" id="btnObsDeselectAll">Effacer</button>
                     <button type="button" class="btn btn-ghost btn-sm" id="btnObsInvert">Inverser</button>
                     <span class="batch-actions">
                       <button type="button" class="btn btn-validate btn-sm" id="btnObsValidateSel">Valider la sélection</button>
                       <button type="button" class="btn btn-outline btn-sm" id="btnObsUnvalidateSel">Retirer la validation</button>
+                      <button type="button" class="btn btn-danger btn-sm" id="btnObsDeleteSel">Supprimer la sélection</button>
                     </span>
                   </div>
                 </div>
@@ -198,13 +199,14 @@
                     <button type="button" class="btn btn-outline btn-sm" id="btnShowSitesOnMap">Cadrer sur la carte</button>
                   </div>
                   <div class="selection-toolbar" data-type="site">
-                    <span class="selection-label" id="sitesSelectionLabel">Cochez des lignes pour les valider en lot ou les surligner sur la carte.</span>
+                    <span class="selection-label" id="sitesSelectionLabel">Cochez des lignes pour les valider ou supprimer en lot, ou les surligner sur la carte.</span>
                     <button type="button" class="btn btn-ghost btn-sm" id="btnSiteSelectAll">Tout cocher</button>
                     <button type="button" class="btn btn-ghost btn-sm" id="btnSiteDeselectAll">Effacer</button>
                     <button type="button" class="btn btn-ghost btn-sm" id="btnSiteInvert">Inverser</button>
                     <span class="batch-actions">
                       <button type="button" class="btn btn-validate btn-sm" id="btnSiteValidateSel">Valider la sélection</button>
                       <button type="button" class="btn btn-outline btn-sm" id="btnSiteUnvalidateSel">Retirer la validation</button>
+                      <button type="button" class="btn btn-danger btn-sm" id="btnSiteDeleteSel">Supprimer la sélection</button>
                     </span>
                   </div>
                 </div>
@@ -363,6 +365,6 @@
         '</div></div>');
     }
   </script>
-  <script type="module" src="app.js?v=20261204d"></script>
+  <script type="module" src="app.js?v=20261204e"></script>
 </body>
 </html>
