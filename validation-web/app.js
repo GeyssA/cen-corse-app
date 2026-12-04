@@ -812,7 +812,7 @@ function cellHtml(c, r, type, selectedSet) {
     case 'date': return `<td class="cell-date">${formatDate(r[c.key])}</td>`
   }
   const val = r[c.key]
-  if (c.key === 'nom_espece') return `<td class="cell-species">${speciesHtml(val)}</td>`
+  if (c.key === 'nom_espece') return `<td class="cell-species" title="${escapeHtml(val ?? '')}">${speciesHtml(val)}</td>`
   if (c.key === 'date') return `<td class="cell-date">${escapeHtml(formatFieldDate(val))}</td>`
   if (c.key === 'remarques') {
     const text = val != null && String(val).trim() !== '' ? escapeHtml(val) : '—'
