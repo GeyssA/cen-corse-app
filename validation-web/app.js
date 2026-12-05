@@ -859,6 +859,7 @@ function bindTableEvents(tbody, type) {
     cb.closest('tr').classList.toggle('selected', cb.checked)
     updateMap()
     updateTabCounts()
+    reframeAfterSelection()
   })
   tbody.addEventListener('click', (e) => {
     const btn = e.target.closest('button')
@@ -878,7 +879,14 @@ function bindTableEvents(tbody, type) {
       return
     }
     if (e.target.closest('input, a, label')) return
-    // Clic ailleurs sur la ligne : ouvre la fiche.
+    // Clic ailleurs sur la ligne : montre la donnée sur la carte (ou ouvre la fiche si pas de carte à côté).
+    const tr = e.target.closest('tr[data-id]')
+    if (!tr) return
+    if (rowClickShowsMap()) focusRecord(type, tr.dataset.id)
+    else openSheet(type, tr.dataset.id)
+  })
+  tbody.addEventListener('dblclick', (e) => {
+    if (e.target.closest('button, input, a, label')) return
     const tr = e.target.closest('tr[data-id]')
     if (tr) openSheet(type, tr.dataset.id)
   })
@@ -975,6 +983,7 @@ function selectAllObservation() {
   renderSitesTable()
   updateMap()
   updateTabCounts()
+  reframeAfterSelection()
 }
 function deselectAllObservation() {
   selectedObsIds.clear()
@@ -982,6 +991,7 @@ function deselectAllObservation() {
   renderSitesTable()
   updateMap()
   updateTabCounts()
+  reframeAfterSelection()
 }
 function invertSelectionObservation() {
   const filtered = getFilteredObservations()
@@ -994,6 +1004,7 @@ function invertSelectionObservation() {
   renderSitesTable()
   updateMap()
   updateTabCounts()
+  reframeAfterSelection()
 }
 
 function selectAllSite() {
@@ -1002,6 +1013,7 @@ function selectAllSite() {
   renderSitesTable()
   updateMap()
   updateTabCounts()
+  reframeAfterSelection()
 }
 function deselectAllSite() {
   selectedSiteIds.clear()
@@ -1009,6 +1021,7 @@ function deselectAllSite() {
   renderSitesTable()
   updateMap()
   updateTabCounts()
+  reframeAfterSelection()
 }
 function invertSelectionSite() {
   const filtered = getFilteredSites()
@@ -1021,6 +1034,7 @@ function invertSelectionSite() {
   renderSitesTable()
   updateMap()
   updateTabCounts()
+  reframeAfterSelection()
 }
 
 function markerOptions(kind, selected, pending) {
@@ -1090,8 +1104,7 @@ function updateMap() {
 
   const showObs = document.getElementById('mapShowObs')?.checked !== false
   const showSites = document.getElementById('mapShowSites')?.checked !== false
-  const filteredObs = getFilteredObservations()
-  const filteredSitesList = getFilteredSites()
+  const { obs: filteredObs, siteList: filteredSitesList } = getMapVisibleObsAndSites()
 
   if (!mapInstance) {
     mapInstance = L.map('map', { scrollWheelZoom: true }).setView(CORSICA_CENTER, 8)
@@ -1135,6 +1148,8 @@ function updateMap() {
       })
     }
     window.addEventListener('resize', () => mapInstance && mapInstance.invalidateSize())
+    // Clic dans le vide : enlève la mise en évidence.
+    mapInstance.on('click', () => { if (focused) clearFocus() })
     mapInstance.on('popupopen', (e) => {
       const btn = e.popup.getElement()?.querySelector('.popup-open')
       if (btn) btn.addEventListener('click', () => openSheet(btn.dataset.type, btn.dataset.id))
@@ -1181,6 +1196,7 @@ function updateMap() {
     })
   }
 
+  drawFocusHighlight()
   updateMapVisibleCount()
   if (!mapFittedOnce) {
     const pts = collectLatLngs(showObs ? filteredObs : [], showSites ? filteredSitesList : [])
@@ -1192,21 +1208,37 @@ function updateMap() {
   requestAnimationFrame(() => mapInstance && mapInstance.invalidateSize())
 }
 
+/** Lignes cochées visibles dans le tableau ; s'il y en a, la carte n'affiche qu'elles. */
+function hasMapSelection() {
+  return getFilteredObservations().some((o) => selectedObsIds.has(o.id)) ||
+    getFilteredSites().some((s) => selectedSiteIds.has(s.id))
+}
+
 function getMapVisibleObsAndSites() {
-  return { obs: getFilteredObservations(), siteList: getFilteredSites() }
+  const obs = getFilteredObservations()
+  const siteList = getFilteredSites()
+  if (!hasMapSelection()) return { obs, siteList }
+  return {
+    obs: obs.filter((o) => selectedObsIds.has(o.id)),
+    siteList: siteList.filter((s) => selectedSiteIds.has(s.id))
+  }
+}
+
+/** Après un changement de cases cochées : la carte se recadre sur la sélection, ou sur tout. */
+function reframeAfterSelection() {
+  if (!mapInstance) return
+  const showObs = document.getElementById('mapShowObs')?.checked !== false
+  const showSites = document.getElementById('mapShowSites')?.checked !== false
+  const { obs, siteList } = getMapVisibleObsAndSites()
+  const pts = collectLatLngs(showObs ? obs : [], showSites ? siteList : [])
+  if (pts.length) fitMap(pts, hasMapSelection() ? 15 : 11)
 }
 
 function frameTargets() {
   const showObs = document.getElementById('mapShowObs')?.checked !== false
   const showSites = document.getElementById('mapShowSites')?.checked !== false
-  const hasSel = selectedObsIds.size > 0 || selectedSiteIds.size > 0
-  let obs = showObs ? getFilteredObservations() : []
-  let siteList = showSites ? getFilteredSites() : []
-  if (hasSel) {
-    obs = obs.filter((o) => selectedObsIds.has(o.id))
-    siteList = siteList.filter((s) => selectedSiteIds.has(s.id))
-  }
-  return { obs, siteList }
+  const { obs, siteList } = getMapVisibleObsAndSites()
+  return { obs: showObs ? obs : [], siteList: showSites ? siteList : [] }
 }
 
 function zoomMapToSelection() {
@@ -1247,9 +1279,77 @@ function setMapVisible(on, { persist = true } = {}) {
   if (on) setTimeout(() => { updateMap(); mapInstance?.invalidateSize() }, 80)
 }
 
-function focusRecord(type, id) {
-  const key = String(id || '')
-  if (!key) return
+/* ------------------------------------------------------------------ */
+/* Donnée mise en évidence sur la carte (clic sur une ligne)            */
+/* ------------------------------------------------------------------ */
+
+let focused = null // { type, id }
+let focusLayer = null
+
+function focusPosition(type, record) {
+  if (type === 'observation') {
+    const pos = resolveObservationPosition(record)
+    return pos ? { latlng: pos.latlng, path: [], inferred: pos.inferred } : null
+  }
+  const pos = sitePosition(record)
+  return pos ? { latlng: pos.latlng, path: pos.linear ? pos.path : [], inferred: false } : null
+}
+
+/** Dessine l'anneau qui pulse, hors des regroupements : visible même au milieu d'un amas. */
+function drawFocusHighlight() {
+  if (!mapInstance) return
+  if (!focusLayer) focusLayer = L.layerGroup().addTo(mapInstance)
+  focusLayer.clearLayers()
+  const container = mapInstance.getContainer()
+  container.classList.remove('has-focus')
+  if (!focused) return
+  const record = findRecord(focused.type, focused.id)
+  const pos = record && focusPosition(focused.type, record)
+  if (!pos) return
+  container.classList.add('has-focus')
+  if (pos.path.length >= 2) {
+    L.polyline(pos.path, { color: '#ffffff', weight: 11, opacity: 0.95, interactive: false }).addTo(focusLayer)
+    L.polyline(pos.path, { color: '#d9480f', weight: 6, opacity: 1, interactive: false }).addTo(focusLayer)
+  }
+  const label = focused.type === 'observation'
+    ? (record.nom_espece || 'Observation')
+    : (record.nom_du_site || 'Site')
+  const marker = L.marker(pos.latlng, {
+    icon: L.divIcon({
+      className: 'focus-marker',
+      html: '<span class="focus-ring"></span><span class="focus-ring focus-ring-2"></span><span class="focus-dot"></span>',
+      iconSize: [56, 56],
+      iconAnchor: [28, 28],
+      popupAnchor: [0, -14]
+    }),
+    zIndexOffset: 2000,
+    keyboard: false
+  })
+    .bindTooltip(escapeHtml(String(label).split(/\s[-–—]\s/)[0]), { permanent: true, direction: 'top', offset: [0, -22], className: 'focus-label' })
+    .bindPopup(focused.type === 'observation' ? observationPopup(record, pos.inferred) : sitePopup(record, pos.path.length >= 2))
+    .addTo(focusLayer)
+  focusLayer._focusMarker = marker
+}
+
+function clearFocus() {
+  focused = null
+  document.querySelectorAll('tr.is-located').forEach((tr) => tr.classList.remove('is-located'))
+  if (focusLayer) focusLayer.clearLayers()
+  mapInstance?.getContainer().classList.remove('has-focus')
+}
+
+function focusRecord(type, id, { openPopup = false } = {}) {
+  const record = findRecord(type, id)
+  if (!record) return
+  const pos = focusPosition(type, record)
+  document.querySelectorAll('tr.is-located').forEach((tr) => tr.classList.remove('is-located'))
+  document.querySelector(`tr[data-type="${type}"][data-id="${CSS.escape(String(record.id))}"]`)?.classList.add('is-located')
+  if (!pos) {
+    clearFocus()
+    showToast('Cette donnée n’a pas de coordonnées.', 'error')
+    return
+  }
+  focused = { type, id: record.id }
   const section = document.getElementById('dataSection')
   if (section?.classList.contains('is-map-hidden')) setMapVisible(true)
   const toggle = document.getElementById(type === 'observation' ? 'mapShowObs' : 'mapShowSites')
@@ -1257,28 +1357,20 @@ function focusRecord(type, id) {
   const narrow = window.matchMedia('(max-width: 1100px)').matches
   if (narrow) activateTab('map', { zoom: false })
   updateMap()
-  document.querySelectorAll('tr.is-located').forEach((tr) => tr.classList.remove('is-located'))
-  const body = document.getElementById(type === 'observation' ? 'tbodyObservations' : 'tbodySites')
-  body?.querySelector(`tr[data-id="${CSS.escape(key)}"]`)?.classList.add('is-located')
   setTimeout(() => {
     if (!mapInstance) return
     mapInstance.invalidateSize()
-    const layer = type === 'observation'
-      ? obsMarkerById.get(key)
-      : (siteMarkerById.get(key) || siteLineById.get(key))
-    if (!layer) {
-      showToast('Cette donnée n’a pas de coordonnées.', 'error')
-      return
-    }
-    const open = () => layer.openPopup()
-    if (type === 'observation' && layer.getLatLng && clusterGroupObs) clusterGroupObs.zoomToShowLayer(layer, open)
-    else if (layer.getLatLng && clusterGroupSites) clusterGroupSites.zoomToShowLayer(layer, open)
-    else if (layer.getBounds) {
-      mapInstance.fitBounds(layer.getBounds().pad(0.3), { maxZoom: 14 })
-      open()
-    }
-    document.getElementById('map')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    if (pos.path.length >= 2) mapInstance.flyToBounds(L.latLngBounds(pos.path).pad(0.4), { maxZoom: 16, duration: 0.6 })
+    else mapInstance.flyTo(pos.latlng, Math.max(mapInstance.getZoom(), 15), { duration: 0.6 })
+    if (openPopup) mapInstance.once('moveend', () => focusLayer?._focusMarker?.openPopup())
+    if (narrow) document.getElementById('map')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }, narrow ? 180 : 40)
+}
+
+/** Grand écran avec la carte affichée : un clic sur une ligne la montre sur la carte. Sinon il ouvre la fiche. */
+function rowClickShowsMap() {
+  const hidden = document.getElementById('dataSection')?.classList.contains('is-map-hidden')
+  return !hidden && !window.matchMedia('(max-width: 1100px)').matches
 }
 
 function syncViewState() {
@@ -2102,6 +2194,8 @@ function openSheet(type, id) {
   document.querySelectorAll('tr.is-open').forEach((tr) => tr.classList.remove('is-open'))
   document.querySelector(`tr[data-type="${type}"][data-id="${CSS.escape(String(record.id))}"]`)?.classList.add('is-open')
   if (type === 'observation') ensureSpeciesLoaded()
+  // La donnée ouverte est aussi mise en évidence sur la grande carte.
+  if (focusPosition(type, record)) { focused = { type, id: record.id }; drawFocusHighlight() }
 }
 
 /** Retourne false si l'utilisateur garde la fiche ouverte (modifications non enregistrées). */
