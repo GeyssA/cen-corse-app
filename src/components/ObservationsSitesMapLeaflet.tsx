@@ -11,6 +11,7 @@ import type { MapPoint } from './ObservationsSitesMapModal'
 import type { Observation } from '@/lib/observations'
 import type { ObservationSite } from '@/lib/sites'
 import type { SiteAire } from '@/lib/siteAires'
+import { formatSpeciesLabel } from '@/lib/speciesName'
 
 // Fix des icônes Leaflet avec Next.js / webpack
 delete (L.Icon.Default.prototype as any)._getIconUrl
@@ -223,7 +224,7 @@ export default function ObservationsSitesMapLeaflet({
           areaSqM,
         }
       })
-      .filter((p): p is { name: string; protocole: string; positions: [number, number][]; siteCount: number; areaSqM: number } => p != null)
+      .filter((p): p is NonNullable<typeof p> => p != null)
   }, [points, aires])
 
   return (
@@ -362,7 +363,7 @@ export default function ObservationsSitesMapLeaflet({
               )}
               {point.type === 'observation' && (
                 <div className="py-0.5 px-1.5 min-w-[220px] text-xs leading-none">
-                  <p className="font-semibold text-amber-800 border-b border-amber-200 pb-px">{(point as any).nom_espece || '—'}</p>
+                  <p className="font-semibold text-amber-800 border-b border-amber-200 pb-px">{formatSpeciesLabel((point as { nom_espece?: string }).nom_espece, '—')}</p>
                   <p className="text-gray-600"><span className="font-medium">Date :</span> {(point as any).date} · <span className="font-medium">Site :</span> {(point as any).site || '—'}</p>
                   {(point as any).protocole && <p className="text-gray-500"><span className="font-medium">Protocole :</span> {(point as any).protocole}</p>}
                   {(point as any).groupe && <p className="text-gray-500"><span className="font-medium">Groupe :</span> {(point as any).groupe}</p>}

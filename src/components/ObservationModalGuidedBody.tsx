@@ -8,6 +8,9 @@ import { MAX_PHOTOS } from '@/lib/photoUrls'
 import type { ObservationForm, ObservationFormKey } from '@/types/observationForm'
 import type { ObservationSite } from '@/lib/sites'
 import SimpleDateInput from '@/components/ui/SimpleDateInput'
+import CoordinatesEntry from '@/components/fieldFlow/CoordinatesEntry'
+import SpeciesPicker from '@/components/fieldFlow/SpeciesPicker'
+import { formatSpeciesLabel } from '@/lib/speciesName'
 
 const STADE_LIST: { value: string; label: string }[] = [
   { value: 'Adulte', label: 'Adulte' },
@@ -82,6 +85,8 @@ export type ObservationModalGuidedBodyProps = {
   isHorsProtocole: boolean
   groupeForcedByProtocole: string | null
   getSpeciesListForGroup: (g: string) => string[]
+  getCorsicaSuggestions: (g: string) => string[]
+  getReferentialForGroup: (g: string) => string[] | null
   speciesByGroup: Record<string, string[]> | null
   sites: ObservationSite[]
   pinned: Partial<Record<ObservationFormKey, boolean>>
@@ -127,6 +132,7 @@ export type ObservationModalGuidedBodyProps = {
   geoLoading: boolean
   getPosition: () => void
   onOpenMap: () => void
+  onApplyCoordinates: (lat: number, lng: number) => void
 }
 
 export default function ObservationModalGuidedBody(p: ObservationModalGuidedBodyProps) {
@@ -566,13 +572,12 @@ export default function ObservationModalGuidedBody(p: ObservationModalGuidedBody
   }
 
   if (stepId === 'espece') {
-    const list = p.getSpeciesListForGroup(form.groupe)
     return (
       <div ref={p.especeRef} className="relative">
         <div className={voiceFieldClass('nom_espece') || undefined}>
           <StepShell
             title={title}
-            sub="D’abord le groupe, puis l’espèce. Si une liste s’ouvre, touchez une ligne pour valider."
+            sub="Cherchez par nom français ou latin. Sous-espèce ou nom absent de la liste : vous pouvez l’ajouter."
             onPin={pinToggle}
             pinTitle={pinButtonTitle}
             field="nom_espece"
@@ -585,66 +590,13 @@ export default function ObservationModalGuidedBody(p: ObservationModalGuidedBody
                 <span className={isLight ? 'text-gray-500' : 'text-gray-400'}>D’abord le groupe taxonomique (étape précédente)</span>
               </div>
             ) : (
-              <>
-                <input
-                  type="text"
-                  value={list.length === 0 ? form.nom_espece : form.nom_espece || p.speciesQuery}
-                  onChange={(e) => {
-                    const v = e.target.value
-                    if (list.length === 0) {
-                      setForm((f) => ({ ...f, nom_espece: v }))
-                      p.setSpeciesQuery('')
-                    } else {
-                      p.setSpeciesQuery(v)
-                      if (form.nom_espece) setForm((f) => ({ ...f, nom_espece: '' }))
-                      p.setEspeceOpen(true)
-                    }
-                  }}
-                  onFocus={() => { if (list.length > 0) p.setEspeceOpen(true) }}
-                  className={inputClass}
-                  placeholder={list.length === 0 ? 'Nom de l’espèce' : 'Filtre sur la liste…'}
-                  autoComplete="off"
-                />
-                {p.especeOpen && form.groupe && (
-                  (() => {
-                    const q = (p.speciesQuery || form.nom_espece || '').trim().toLowerCase()
-                    const filtered = q
-                      ? list.filter((n) => n.toLowerCase().includes(q)).slice(0, 80)
-                      : list.slice(0, 80)
-                    const isLoading = form.groupe !== 'Amphibiens' && form.groupe !== 'Reptiles' && p.speciesByGroup == null
-                    return (
-                      <div
-                        className={`mt-2 max-h-56 overflow-y-auto rounded-2xl border ${
-                          isLight ? 'bg-white border-gray-200' : 'bg-gray-800 border-gray-600'
-                        }`}
-                      >
-                        {isLoading ? (
-                          <p className={`p-3 text-sm ${isLight ? 'text-gray-500' : 'text-gray-400'}`}>Chargement des listes d’espèces…</p>
-                        ) : (
-                          filtered.map((name) => (
-                            <button
-                              key={name}
-                              type="button"
-                              onClick={() => {
-                                setForm((f) => ({ ...f, nom_espece: name }))
-                                p.setSpeciesQuery('')
-                                p.setEspeceOpen(false)
-                              }}
-                              className={`w-full text-left px-3 py-2.5 text-sm border-b last:border-0 ${
-                                isLight
-                                  ? 'hover:bg-teal-50/80 text-gray-800 border-gray-100'
-                                  : 'hover:bg-gray-700/50 text-gray-200 border-gray-600'
-                              }`}
-                            >
-                              {name}
-                            </button>
-                          ))
-                        )}
-                      </div>
-                    )
-                  })()
-                )}
-              </>
+              <SpeciesPicker
+                isLight={isLight}
+                value={form.nom_espece}
+                onChange={(v) => setForm((f) => ({ ...f, nom_espece: v }))}
+                suggested={p.getCorsicaSuggestions(form.groupe)}
+                referential={p.getReferentialForGroup(form.groupe)}
+              />
             )}
           </StepShell>
         </div>
@@ -988,6 +940,15 @@ export default function ObservationModalGuidedBody(p: ObservationModalGuidedBody
             </button>
           </div>
         )}
+        <div className="mt-3">
+          <CoordinatesEntry
+            isLight={isLight}
+            latitude={p.latitude}
+            longitude={p.longitude}
+            onApply={p.onApplyCoordinates}
+            onOpenMap={p.onOpenMap}
+          />
+        </div>
       </div>
     )
   }
@@ -1004,7 +965,7 @@ export default function ObservationModalGuidedBody(p: ObservationModalGuidedBody
           ]
         : []),
       { l: 'Groupe', v: form.groupe || '—' },
-      { l: 'Espèce', v: form.nom_espece || '—' },
+      { l: 'Espèce', v: formatSpeciesLabel(form.nom_espece, '—') },
       { l: 'Effectif', v: form.effectif || '—' },
       { l: 'Stade', v: form.stade || '—' },
       { l: 'Sexe', v: form.sexe || '—' },

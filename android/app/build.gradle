@@ -8,8 +8,8 @@ android {
         applicationId "com.cencorse.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 22
-        versionName "22"
+        versionCode 24
+        versionName "24"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -63,6 +63,12 @@ android {
         checkReleaseBuilds false
         abortOnError false
     }
+}
+
+// Nom des fichiers générés avec le numéro de version (ex. CENCorse-v23-release.aab)
+// pour qu'un nouveau build n'écrase jamais l'AAB d'une version précédente.
+base {
+    archivesName = "CENCorse-v${android.defaultConfig.versionCode}"
 }
 
 repositories {

@@ -6,10 +6,11 @@ export async function generateStaticParams() {
 }
 
 interface PresentationPageProps {
-  params: { id: string }
+  /** Next 15 : les paramètres de route sont une Promise. */
+  params: Promise<{ id: string }>
 }
 
-export default function PresentationPage({ params }: PresentationPageProps) {
-  return <PresentationClient id={params.id} />
+export default async function PresentationPage({ params }: PresentationPageProps) {
+  const { id } = await params
+  return <PresentationClient id={id} />
 }
-

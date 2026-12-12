@@ -25,14 +25,14 @@ const nextConfig: NextConfig = {
   generateEtags: true,
   poweredByHeader: false,
   
-  // Désactiver ESLint temporairement pour le build
+  // ESLint : règles de style encore non respectées partout (any, apostrophes) → ne bloque pas le build.
   eslint: {
     ignoreDuringBuilds: true,
   },
-  
-  // TypeScript strict mode
+
+  // Les erreurs TypeScript bloquent le build (le projet compile sans erreur depuis nov. 2026).
   typescript: {
-    ignoreBuildErrors: true, // Temporairement désactivé pour permettre le démarrage
+    ignoreBuildErrors: false,
   },
   
   // Headers optimisés pour le cache et sécurité
@@ -102,16 +102,6 @@ const nextConfig: NextConfig = {
     ];
   },
   
-  // Configuration Turbopack (stable dans Next.js 15)
-  turbopack: {
-    rules: {
-      '*.svg': {
-        loaders: ['@svgr/webpack'],
-        as: '*.js',
-      },
-    },
-  },
-  
   // Optimisations de build avancées
   experimental: {
     optimizePackageImports: [
@@ -128,44 +118,9 @@ const nextConfig: NextConfig = {
   // Désactiver les source maps en production pour réduire la taille
   productionBrowserSourceMaps: false,
   
-  // Configuration Webpack (uniquement pour les builds de production, dev utilise Turbopack)
-  webpack: (config, { dev, isServer }) => {
-    if (!dev) {
-      // Désactiver complètement le cache
-      config.cache = false;
-      
-      // Supprimer les plugins de cache
-      config.plugins = config.plugins.filter(plugin => 
-        plugin.constructor.name !== 'MemoryCachePlugin' &&
-        plugin.constructor.name !== 'FileCachePlugin'
-      );
-      
-      // Optimisations agressives
-      config.optimization = {
-        ...config.optimization,
-        removeAvailableModules: true,
-        removeEmptyChunks: true,
-        mergeDuplicateChunks: true,
-        splitChunks: {
-          chunks: 'all',
-          cacheGroups: {
-            vendor: {
-              test: /[\\/]node_modules[\\/]/,
-              name: 'vendors',
-              chunks: 'all',
-            },
-            common: {
-              name: 'common',
-              minChunks: 2,
-              chunks: 'all',
-              enforce: true
-            }
-          }
-        }
-      };
-    }
-    return config;
-  },
+  // Découpage des bundles : on laisse Next.js gérer (code chargé par page).
+  // L'ancien regroupement forcé de toutes les bibliothèques dans un seul « vendors »
+  // faisait télécharger Leaflet, Supabase, etc. sur chaque écran.
   
   // Packages externes pour le serveur
   serverExternalPackages: ['@supabase/supabase-js'],
@@ -182,8 +137,9 @@ const nextConfig: NextConfig = {
   },
   
   // Optimisations de performance et bundle
+  // En production : retire les console.log mais garde error/warn (diagnostic des bugs sur téléphone).
   compiler: {
-    removeConsole: process.env.NODE_ENV === 'production',
+    removeConsole: process.env.NODE_ENV === 'production' ? { exclude: ['error', 'warn'] } : false,
   },
   
   

@@ -5,8 +5,9 @@ import { MapContainer, TileLayer, Marker, Polyline, Popup, useMapEvents, useMap 
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { getCurrentPositionAsync } from '@/lib/geolocation'
-import { createUserPositionIcon, SITE_MARKER_ICON, OBS_MARKER_ICON } from '@/lib/mapIcons'
+import { createUserPositionIcon, createPickedPositionIcon, SITE_MARKER_ICON, OBS_MARKER_ICON } from '@/lib/mapIcons'
 import { MapScale, MapLegend, BASE_LAYERS, MapBaseLayerSwitcher, LINEAR_SITE_PATH_OPTIONS, LINEAR_SITE_HIT_WEIGHT, type BaseLayerId } from '@/components/MapControls'
+import { formatSpeciesLabel } from '@/lib/speciesName'
 
 delete (L.Icon.Default.prototype as any)._getIconUrl
 L.Icon.Default.mergeOptions({
@@ -104,6 +105,9 @@ export default function MapPickContent({ initialCenter, position, onPositionChan
   const [userPosition, setUserPosition] = useState<[number, number] | null | undefined>(undefined)
   const [baseLayerId, setBaseLayerId] = useState<BaseLayerId>('osm')
   const handleClick = useCallback((pos: [number, number]) => onPositionChange(pos), [onPositionChange])
+  const pickedIcon = useMemo(() => createPickedPositionIcon(), [])
+  // Point déjà choisi à l'ouverture : on zoome dessus plutôt que sur tous les points.
+  const initialPositionRef = React.useRef<[number, number] | null>(null)
 
   useEffect(() => {
     getCurrentPositionAsync()
@@ -112,9 +116,12 @@ export default function MapPickContent({ initialCenter, position, onPositionChan
   }, [])
 
   const ready = userPosition !== undefined && existingPointsLoaded
+  // Tant que la carte charge, mémoriser le point présélectionné par la modale.
+  if (!ready && position) initialPositionRef.current = position
 
   const initialBoundsPositions = useMemo((): [number, number][] => {
     if (!ready) return []
+    if (initialPositionRef.current) return [initialPositionRef.current]
     const list: [number, number][] = []
     if (userPosition) list.push(userPosition)
     existingPoints.forEach((p) => {
@@ -206,7 +213,7 @@ export default function MapPickContent({ initialCenter, position, onPositionChan
                 </div>
               ) : (
                 <div className="py-0.5 px-1.5 min-w-[220px] text-xs leading-none">
-                  <p className="font-semibold text-amber-800 border-b border-amber-200 pb-px">{p.nom_espece || '—'}</p>
+                  <p className="font-semibold text-amber-800 border-b border-amber-200 pb-px">{formatSpeciesLabel(p.nom_espece, '—')}</p>
                   <p className="text-gray-600"><span className="font-medium">Date :</span> {p.date || '—'}</p>
                   <p className="text-gray-600"><span className="font-medium">Site :</span> {p.site || '—'}</p>
                   {p.protocole && <p className="text-gray-500 text-xs"><span className="font-medium">Protocole :</span> {p.protocole}</p>}
@@ -225,7 +232,7 @@ export default function MapPickContent({ initialCenter, position, onPositionChan
             </Popup>
           </Marker>
         ))}
-        {position && <Marker position={position} />}
+        {position && <Marker position={position} icon={pickedIcon} />}
       </MapContainer>
       <MapBaseLayerSwitcher currentLayer={baseLayerId} onChange={setBaseLayerId} dark />
       <MapLegend showUser showSites={hasSites} showObs={hasObs} showLinearSites={hasLinearSites} dark />

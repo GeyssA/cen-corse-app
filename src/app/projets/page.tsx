@@ -24,7 +24,7 @@ export default function ProjetsPage() {
             isLight ? 'border-gray-200' : 'border-slate-700/60'
           }`}
         >
-          <UserMenu className="flex-1" />
+          <UserMenu />
         </header>
 
         <main className="flex-1 w-full max-w-2xl mx-auto px-5 sm:px-6 py-8 space-y-6">

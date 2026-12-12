@@ -11,7 +11,7 @@ interface Activity {
   id?: string
   creator_name: string
   name: string
-  location: string
+  location?: string
   activity_date: string
   activity_time?: string
   description: string

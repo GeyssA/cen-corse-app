@@ -12,6 +12,7 @@ import { parsePhotoUrls, serializePhotoUrls } from '@/lib/photoUrls'
 import { runSync, isOnline } from '@/lib/offlineQueue'
 import { shareTextFileOnNative } from '@/lib/shareTextFileNative'
 import ObservationModal from '@/components/ObservationModal'
+import { formatSpeciesLabel, parseSpeciesName } from '@/lib/speciesName'
 
 function formatDate(iso: string | null | undefined): string {
   if (!iso) return '—'
@@ -30,15 +31,22 @@ function escapeCsvCell(val: unknown): string {
   return s
 }
 
-function toScientificLabel(raw: string | null | undefined): string {
-  const source = (raw ?? '').trim()
-  if (!source) return 'Espèce non renseignée'
-  const dashIdx = source.indexOf(' - ')
-  if (dashIdx >= 0) {
-    const candidate = source.slice(dashIdx + 3).trim()
-    if (candidate) return candidate
-  }
-  return source
+/** « Nom vernaculaire (Nom scientifique) », sans auteur. */
+function toSpeciesLabel(raw: string | null | undefined): string {
+  return formatSpeciesLabel(raw)
+}
+
+/** Même libellé, mis en forme : vernaculaire en gras, scientifique en italique entre parenthèses. */
+function SpeciesLabel({ raw }: { raw: string | null | undefined }) {
+  const { vernacular, scientific } = parseSpeciesName(raw)
+  if (!vernacular && !scientific) return <span className="italic opacity-70">Espèce non renseignée</span>
+  return (
+    <>
+      {vernacular && <span className="font-medium">{vernacular}</span>}
+      {vernacular && scientific && ' '}
+      {scientific && <span className="italic opacity-80">{vernacular ? `(${scientific})` : scientific}</span>}
+    </>
+  )
 }
 
 function parseEffectif(value: string | null | undefined): number {
@@ -332,7 +340,7 @@ export default function ValidationPage() {
     return Array.from(groups.entries()).map(([day, rows]) => {
       const speciesCounts = new Map<string, number>()
       rows.forEach((row) => {
-        const species = toScientificLabel(row.nom_espece)
+        const species = toSpeciesLabel(row.nom_espece)
         speciesCounts.set(species, (speciesCounts.get(species) ?? 0) + parseEffectif(row.effectif))
       })
       const speciesSummary = Array.from(speciesCounts.entries())
@@ -384,14 +392,14 @@ export default function ValidationPage() {
     selectedObservations.forEach((o) => {
       const r: string[] = ['observation']
       allCols.slice(1).forEach((k) => {
-        r.push(escapeCsvCell((o as Record<string, unknown>)[k]))
+        r.push(escapeCsvCell((o as unknown as Record<string, unknown>)[k]))
       })
       rows.push(r)
     })
     selectedSites.forEach((s) => {
       const r: string[] = ['site']
       allCols.slice(1).forEach((k) => {
-        r.push(escapeCsvCell((s as Record<string, unknown>)[k]))
+        r.push(escapeCsvCell((s as unknown as Record<string, unknown>)[k]))
       })
       rows.push(r)
     })
@@ -421,15 +429,16 @@ export default function ValidationPage() {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
               </svg>
             </button>
-            <h1 className={`text-lg font-semibold truncate ${isLight ? 'text-gray-900' : 'text-white'}`}>
+            <h1 className={`min-w-0 flex-1 text-lg font-semibold truncate ${isLight ? 'text-gray-900' : 'text-white'}`}>
               Mes observations
             </h1>
             <button
               onClick={() => { void exportCsv() }}
               disabled={selectedObservationIds.size === 0 && selectedSiteIds.size === 0}
-              className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:pointer-events-none disabled:opacity-50"
+              className="shrink-0 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:pointer-events-none disabled:opacity-50"
+              title="Exporter la sélection en CSV"
             >
-              Exporter la sélection
+              Exporter{selectedObservationIds.size + selectedSiteIds.size > 0 ? ` (${selectedObservationIds.size + selectedSiteIds.size})` : ''}
             </button>
           </div>
           <div className={`max-w-6xl mx-auto px-4 pb-3 ${isLight ? 'text-gray-700' : 'text-gray-300'}`}>
@@ -509,8 +518,9 @@ export default function ValidationPage() {
                   <div className="mt-3 space-y-1.5">
                     {group.rows.map((row) => (
                       <div key={row.id ?? `${row.date}-${row.nom_espece}-${row.created_at}`} className="flex items-center justify-between gap-2 text-xs">
-                        <span className={`${isLight ? 'text-gray-700' : 'text-gray-300'} truncate flex-1`}>
-                          {parseEffectif(row.effectif)}x {toScientificLabel(row.nom_espece)}
+                        <span className={`${isLight ? 'text-gray-700' : 'text-gray-300'} min-w-0 flex-1 leading-snug`}>
+                          <span className="font-semibold tabular-nums">{parseEffectif(row.effectif)}×</span>{' '}
+                          <SpeciesLabel raw={row.nom_espece} />
                         </span>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
@@ -530,7 +540,7 @@ export default function ValidationPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => requestDeleteObservationRow(row.id, row.nom_espece || row.site || undefined)}
+                            onClick={() => requestDeleteObservationRow(row.id, row.nom_espece ? toSpeciesLabel(row.nom_espece) : row.site || undefined)}
                             title="Supprimer"
                             aria-label="Supprimer l'observation"
                             className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition ${
@@ -622,7 +632,7 @@ export default function ValidationPage() {
                       <td className={`px-2 py-1.5 ${cellText}`}>{o.site ?? '—'}</td>
                       <td className={`px-2 py-1.5 ${cellText}`}>{o.presence ? 'Oui' : 'Non'}</td>
                       <td className={`px-2 py-1.5 ${cellText}`}>{o.groupe ?? '—'}</td>
-                      <td className={`px-2 py-1.5 min-w-[140px] max-w-[200px] truncate ${cellText}`} title={o.nom_espece ?? ''}>{o.nom_espece ?? '—'}</td>
+                      <td className={`px-2 py-1.5 min-w-[140px] max-w-[200px] truncate ${cellText}`} title={toSpeciesLabel(o.nom_espece)}>{o.nom_espece ? toSpeciesLabel(o.nom_espece) : '—'}</td>
                       <td className={`px-2 py-1.5 ${cellText}`}>{o.effectif ?? '—'}</td>
                       <td className={`px-2 py-1.5 ${cellText}`}>{o.stade ?? '—'}</td>
                       <td className={`px-2 py-1.5 ${cellText}`}>{o.sexe ?? '—'}</td>
@@ -634,7 +644,7 @@ export default function ValidationPage() {
                       <td className="px-2 py-1.5 text-right">
                         <button
                           type="button"
-                          onClick={() => requestDeleteObservationRow(o.id, o.nom_espece || o.site || undefined)}
+                          onClick={() => requestDeleteObservationRow(o.id, o.nom_espece ? toSpeciesLabel(o.nom_espece) : o.site || undefined)}
                           className={`rounded-md px-2 py-1 text-xs font-medium ${
                             isLight ? 'bg-red-50 text-red-700 hover:bg-red-100' : 'bg-red-900/30 text-red-300 hover:bg-red-900/45'
                           }`}

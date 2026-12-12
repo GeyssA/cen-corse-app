@@ -65,7 +65,7 @@ export default function LoginForm({ onSwitchToSignUp, onSwitchToForgotPassword }
       console.log('[LoginForm] Résultat signIn', {
         result,
         hasError: !!result?.error,
-        errorMessage: result?.error?.message,
+        errorMessage: (result?.error as { message?: string } | undefined)?.message,
         timestamp: new Date().toISOString()
       })
       

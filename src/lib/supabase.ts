@@ -1,50 +1,22 @@
-import { createClient, SupabaseClient } from '@supabase/supabase-js'
+import { createClient } from '@supabase/supabase-js'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 
-console.log('🔍 Configuration Supabase:', {
-  url: supabaseUrl ? 'PRÉSENT' : 'MANQUANT',
-  key: supabaseAnonKey ? 'PRÉSENT' : 'MANQUANT',
-  isPWA: typeof window !== 'undefined' ? window.matchMedia('(display-mode: standalone)').matches : 'SSR'
-})
+if (!supabaseUrl || !supabaseAnonKey) {
+  console.error('Configuration Supabase manquante (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY).')
+}
 
-// En PWA, désactiver la persistance de session pour forcer l'authentification
-const isPWA = typeof window !== 'undefined' ? window.matchMedia('(display-mode: standalone)').matches : false
-
+/**
+ * Client Supabase de l'app (clé publique « anon »).
+ * La sécurité des données repose sur les politiques RLS côté base :
+ * voir supabase/migrations/20261129120000_securite_rls_admin_et_suppression_compte.sql.
+ * Ne jamais utiliser la clé service_role côté client.
+ */
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
-    autoRefreshToken: true, // Refresh automatique activé
-    persistSession: true,   // Persistance activée pour PWA aussi
+    autoRefreshToken: true,
+    persistSession: true,
     detectSessionInUrl: true
   }
 })
-
-// Fonction pour créer le client admin Supabase
-function createSupabaseAdminClient(): SupabaseClient {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-
-  if (!supabaseUrl || !supabaseServiceKey) {
-    throw new Error('Configuration Supabase admin manquante.')
-  }
-
-  return createClient(supabaseUrl, supabaseServiceKey, {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false
-    }
-  })
-}
-
-// Client admin Supabase (initialisé seulement quand nécessaire)
-let supabaseAdminClient: SupabaseClient | null = null
-
-export const supabaseAdmin = {
-  get client() {
-    if (!supabaseAdminClient) {
-      supabaseAdminClient = createSupabaseAdminClient()
-    }
-    return supabaseAdminClient
-  }
-} 

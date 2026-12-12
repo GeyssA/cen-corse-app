@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useCallback } from 'react'
+import React, { useState, useCallback, useEffect } from 'react'
 import { useTheme } from '@/contexts/ThemeContext'
 import dynamic from 'next/dynamic'
 
@@ -25,6 +25,13 @@ export default function MapPickModal({ isOpen, onClose, onPick, initialCenter, e
   const [position, setPosition] = useState<[number, number] | null>(null)
   const isLight = theme === 'light'
 
+  // À l'ouverture : partir du point déjà enregistré (GPS, carte ou coordonnées saisies) pour l'ajuster.
+  const initialLat = initialCenter?.[0]
+  const initialLng = initialCenter?.[1]
+  useEffect(() => {
+    if (isOpen && initialLat != null && initialLng != null) setPosition([initialLat, initialLng])
+  }, [isOpen, initialLat, initialLng])
+
   const handleConfirm = useCallback(() => {
     if (position) {
       onPick(position[0], position[1])
@@ -41,7 +48,7 @@ export default function MapPickModal({ isOpen, onClose, onPick, initialCenter, e
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-[102] flex flex-col bg-black/70 backdrop-blur-sm safe-area-modal">
+    <div className="fixed inset-0 z-[210] flex flex-col bg-black/70 backdrop-blur-sm safe-area-modal">
       <div className={`flex items-center justify-between px-4 py-3 border-b shrink-0 ${isLight ? 'bg-white border-gray-200' : 'bg-gray-900 border-gray-700'}`}>
         <h2 className={`text-lg font-semibold ${isLight ? 'text-gray-800' : 'text-white'}`}>
           Choisir un point sur la carte

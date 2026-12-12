@@ -75,12 +75,13 @@ const getCachedProfile = async (userId: string): Promise<Profile> => {
 }
 
 interface AuthContextType extends AuthState {
-  signIn: (email: string, password: string) => Promise<{ error: unknown }>
+  signIn: (email: string, password: string) => Promise<{ error: unknown; data?: unknown }>
   signInWithGoogle: () => Promise<{ error: unknown }>
   signInWithApple: () => Promise<{ error: unknown }>
   signUp: (email: string, password: string, fullName: string, accountType: 'employee' | 'external' | 'visitor') => Promise<{ error: unknown }>
   signOut: () => Promise<void>
-  updateUserProfile: (updates: Partial<Profile>) => Promise<void>
+  /** Recharge le profil depuis la base (après une modification). */
+  updateUserProfile: () => Promise<void>
   resetPassword: (email: string) => Promise<void>
 }
 

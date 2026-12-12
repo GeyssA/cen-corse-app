@@ -1,15 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { createClient } from '@supabase/supabase-js'
 import { getWhisperPrompt } from '@/lib/voiceObservationParser'
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions'
 const OPENAI_URL = 'https://api.openai.com/v1/audio/transcriptions'
+/** Limite de l'API Whisper (Groq/OpenAI) : 25 Mo. */
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024
+
+/** Vérifie le jeton Supabase envoyé par l'app (Authorization: Bearer <access_token>). */
+async function isAuthenticated(request: NextRequest): Promise<boolean> {
+  const header = request.headers.get('authorization') ?? ''
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  if (!token || !url || !anonKey) return false
+  const supabase = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } })
+  const { data, error } = await supabase.auth.getUser(token)
+  return !error && Boolean(data.user)
+}
 
 /**
  * POST /api/transcribe
  * Reçoit un fichier audio, appelle Whisper (Groq gratuit ou OpenAI), retourne le texte.
+ * Réservé aux utilisateurs connectés (évite qu'un tiers consomme le quota de la clé API).
  * Variables d'environnement : GROQ_API_KEY (gratuit, prioritaire) ou OPENAI_API_KEY
  */
 export async function POST(request: NextRequest) {
+  if (!(await isAuthenticated(request))) {
+    return NextResponse.json({ error: 'Connexion requise pour la reconnaissance vocale.' }, { status: 401 })
+  }
+
   const groqKey = process.env.GROQ_API_KEY
   const openAiKey = process.env.OPENAI_API_KEY
   const useGroq = Boolean(groqKey)
@@ -37,6 +57,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: 'Fichier audio vide.' },
         { status: 400 }
+      )
+    }
+    if (blob.size > MAX_AUDIO_BYTES) {
+      return NextResponse.json(
+        { error: 'Enregistrement trop long (25 Mo maximum).' },
+        { status: 413 }
       )
     }
 

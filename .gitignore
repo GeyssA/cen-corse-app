@@ -162,3 +162,15 @@ validation-web/config.js
 
 
 
+
+# Signature Android : ne jamais committer (mots de passe + clé)
+*.jks
+*.keystore
+android/keystore.properties
+
+# Builds Android archivés (gros fichiers binaires, jamais dans Git)
+*.aab
+*.apk
+releases/
+# validation-web: copie locale du référentiel (le workflow la publie)
+validation-web/taxon/

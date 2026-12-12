@@ -14,6 +14,7 @@ import dynamic from 'next/dynamic'
 import ObservationModal from '@/components/ObservationModal'
 import AddSiteModal from '@/components/AddSiteModal'
 import { useLockMainChrome } from '@/hooks/useLockMainChrome'
+import { formatSpeciesLabel } from '@/lib/speciesName'
 
 const CORSICA_CENTER: [number, number] = [42.1, 9.1]
 const DEFAULT_ZOOM = 8
@@ -112,7 +113,7 @@ export default function ObservationsSitesMapModal({ isOpen, onClose }: Observati
     setDeleteDialog({
       type: 'observation',
       id: row.id!,
-      title: row.nom_espece || row.site || 'cette observation',
+      title: row.nom_espece ? formatSpeciesLabel(row.nom_espece) : row.site || 'cette observation',
     })
   }
 

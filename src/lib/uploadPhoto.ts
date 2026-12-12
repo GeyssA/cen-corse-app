@@ -3,12 +3,13 @@ import { getMaxPhotoFileLabelFr } from './photoUploadLimits'
 
 const BUCKET = 'photos'
 
+/** Champs optionnels « undefined » : permet de lire r.message sans narrowing (tsconfig non strict). */
 export type UploadPhotoResult =
-  | { ok: true; publicUrl: string }
-  | { ok: false; message: string; canQueueOffline: boolean }
+  | { ok: true; publicUrl: string; message?: undefined; canQueueOffline?: undefined }
+  | { ok: false; publicUrl?: undefined; message: string; canQueueOffline: boolean }
 
 function mapStorageError(
-  err: { message?: string; statusCode?: string } & Record<string, unknown>
+  err: { message?: string; statusCode?: string | number }
 ): { message: string; canQueueOffline: boolean } {
   const m = (err?.message || '').toLowerCase()
   const code = String(err?.statusCode || '')
@@ -49,7 +50,7 @@ export async function uploadPhoto(
 
   if (error) {
     console.error('Erreur upload photo:', error)
-    const mapped = mapStorageError(error)
+    const mapped = mapStorageError(error as { message?: string; statusCode?: string | number })
     return { ok: false, message: mapped.message, canQueueOffline: mapped.canQueueOffline }
   }
 

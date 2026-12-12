@@ -15,8 +15,8 @@ export type MicrophonePermissionResult = 'granted' | 'denied' | 'prompt'
 export async function requestMicrophonePermissionIfNeeded(): Promise<boolean> {
   if (!isCapacitorNative()) return true
   try {
-    const { AudioPermission } = await import('capacitor-audio-permission')
-    const status = await AudioPermission.requestPermissions()
+    const { AudioPermissions } = await import('capacitor-audio-permission')
+    const status = await AudioPermissions.requestPermissions()
     const audio = status?.audio
     if (audio === 'granted') return true
     if (audio === 'denied') return false
@@ -34,8 +34,8 @@ export async function requestMicrophonePermissionIfNeeded(): Promise<boolean> {
 export async function checkMicrophonePermission(): Promise<MicrophonePermissionResult> {
   if (!isCapacitorNative()) return 'granted'
   try {
-    const { AudioPermission } = await import('capacitor-audio-permission')
-    const status = await AudioPermission.checkPermissions()
+    const { AudioPermissions } = await import('capacitor-audio-permission')
+    const status = await AudioPermissions.checkPermissions()
     const audio = status?.audio
     if (audio === 'granted') return 'granted'
     if (audio === 'denied') return 'denied'

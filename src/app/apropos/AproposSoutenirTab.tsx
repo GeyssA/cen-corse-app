@@ -3,6 +3,9 @@
 import { Capacitor } from '@capacitor/core'
 import { useTheme } from '@/contexts/ThemeContext'
 
+const REPORT_PATH = '/Rapport_activite_2024_compressed.pdf'
+const WEB_APP_ORIGIN = 'https://cen-corse-app.vercel.app'
+
 export default function AproposSoutenirTab() {
   const { theme } = useTheme()
   const isLight = theme === 'light'
@@ -14,13 +17,15 @@ export default function AproposSoutenirTab() {
   }
 
   const downloadActivityReport = async () => {
-    const url = "/Rapport d'activité 2024_compressed.pdf"
-    const filename = "Rapport d'activité 2024_compressed.pdf"
+    const url = REPORT_PATH
+    const filename = "Rapport d'activité 2024 - CEN Corse.pdf"
 
     if (Capacitor.isNativePlatform()) {
       try {
+        // Le PDF (11 Mo) n'est pas embarqué dans l'app native (scripts/strip-native-assets.js) :
+        // on l'ouvre depuis la version web hébergée.
         const { Browser } = await import('@capacitor/browser')
-        await Browser.open({ url })
+        await Browser.open({ url: `${WEB_APP_ORIGIN}${REPORT_PATH}` })
         return
       } catch {
         // fallback web download

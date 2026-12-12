@@ -9,6 +9,7 @@ import { createUserPositionIcon, SITE_MARKER_ICON, OBS_MARKER_ICON } from '@/lib
 import { MapScale, MapLegend, BASE_LAYERS, MapBaseLayerSwitcher, LINEAR_SITE_PATH_OPTIONS, LINEAR_SITE_HIT_WEIGHT, type BaseLayerId } from '@/components/MapControls'
 import type { ExistingMapPoint } from './MapPickContent'
 import { spreadExistingPoints } from './MapPickContent'
+import { formatSpeciesLabel } from '@/lib/speciesName'
 
 delete (L.Icon.Default.prototype as any)._getIconUrl
 L.Icon.Default.mergeOptions({
@@ -171,7 +172,7 @@ export default function MapLinePickContent({
                 </div>
               ) : (
                 <div className="py-0.5 px-1.5 min-w-[220px] text-xs leading-none">
-                  <p className="font-semibold text-amber-800 border-b border-amber-200 pb-px">{p.nom_espece || '—'}</p>
+                  <p className="font-semibold text-amber-800 border-b border-amber-200 pb-px">{formatSpeciesLabel(p.nom_espece, '—')}</p>
                   <p className="text-gray-600"><span className="font-medium">Date :</span> {p.date || '—'}</p>
                   <p className="text-gray-600"><span className="font-medium">Site :</span> {p.site || '—'}</p>
                   {p.protocole && <p className="text-gray-500 text-xs"><span className="font-medium">Protocole :</span> {p.protocole}</p>}

@@ -650,6 +650,72 @@ textarea::placeholder {
   opacity: 1 !important;
 }
 
+/* Thème clair : champs clairs (les règles ci-dessus, pensées pour le thème sombre,
+   donnaient des champs noirs sur fond blanc). */
+body.light-theme input[type="text"],
+body.light-theme input[type="email"],
+body.light-theme input[type="password"],
+body.light-theme input[type="number"],
+body.light-theme input[type="tel"],
+body.light-theme input[type="url"],
+body.light-theme input[type="search"],
+body.light-theme input[type="date"],
+body.light-theme input[type="datetime-local"],
+body.light-theme input[type="time"],
+body.light-theme textarea,
+body.light-theme select {
+  color: #0f172a !important;
+  background-color: #ffffff !important;
+  border-color: #cbd5e1 !important;
+  backdrop-filter: none !important;
+}
+
+body.light-theme input[type="text"]:focus,
+body.light-theme input[type="email"]:focus,
+body.light-theme input[type="password"]:focus,
+body.light-theme input[type="number"]:focus,
+body.light-theme input[type="tel"]:focus,
+body.light-theme input[type="url"]:focus,
+body.light-theme input[type="search"]:focus,
+body.light-theme textarea:focus,
+body.light-theme select:focus {
+  color: #0f172a !important;
+  background: #ffffff !important;
+  border-color: #14b8a6 !important;
+  box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.15) !important;
+}
+
+body.light-theme input::placeholder,
+body.light-theme textarea::placeholder {
+  color: #94a3b8 !important;
+}
+
+body.light-theme input:-webkit-autofill,
+body.light-theme input:-webkit-autofill:hover,
+body.light-theme input:-webkit-autofill:focus,
+body.light-theme input:-webkit-autofill:active {
+  -webkit-text-fill-color: #0f172a !important;
+  -webkit-box-shadow: 0 0 0 30px #ffffff inset !important;
+  background-color: #ffffff !important;
+}
+
+/* Champs avec icône (loupe, bouton effacer) : la règle globale de padding ne doit pas les masquer */
+input.pl-10 {
+  padding-left: 2.5rem !important;
+}
+input.pr-10 {
+  padding-right: 2.5rem !important;
+}
+
+/* Champs sans bordure intégrés dans un conteneur (ex. sous-espèce) : pas de cadre propre */
+input.bg-transparent {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
 /* Styles pour les champs avec autofill */
 input:-webkit-autofill,
 input:-webkit-autofill:hover,

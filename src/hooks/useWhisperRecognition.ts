@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useCallback, useRef, useEffect } from 'react'
+import { supabase } from '@/lib/supabase'
 
 /** Détection du silence : arrêt auto après cette durée (ms). 2 s pour laisser le temps de faire une courte pause sans déclencher l'envoi. */
 const SILENCE_DURATION_MS = 2000
@@ -101,8 +102,11 @@ export function useWhisperRecognition(): UseWhisperRecognitionResult {
         try {
           const formData = new FormData()
           formData.append('file', blob, 'audio.webm')
+          const { data: sessionData } = await supabase.auth.getSession()
+          const accessToken = sessionData.session?.access_token
           const res = await fetch('/api/transcribe', {
             method: 'POST',
+            headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
             body: formData,
           })
           const data = await res.json()

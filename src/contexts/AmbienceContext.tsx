@@ -17,7 +17,7 @@ export function AmbienceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // Créer l'élément audio une seule fois, mais ne pas le lancer
     if (typeof window !== 'undefined' && !audioRef.current) {
-      audioRef.current = new Audio('/nature-ambience-323729.mp3')
+      audioRef.current = new Audio('/nature-ambience.mp3')
       audioRef.current.loop = true
       audioRef.current.volume = 0.3 // Volume à 30% pour ne pas être trop fort
       audioRef.current.preload = 'metadata'

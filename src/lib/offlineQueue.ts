@@ -27,6 +27,8 @@ interface PendingObservation {
   id: string
   payload: Omit<Observation, 'id' | 'created_at'>
   photos: StoredPhoto[]
+  /** URLs des photos déjà envoyées lors d'une synchro précédente interrompue (évite les doublons). */
+  uploadedUrls?: string[]
   createdAt: number
 }
 
@@ -34,6 +36,7 @@ interface PendingSite {
   id: string
   payload: Parameters<typeof createSite>[0]
   photos: StoredPhoto[]
+  uploadedUrls?: string[]
   createdAt: number
 }
 
@@ -114,6 +117,59 @@ function getAll<T>(storeName: string): Promise<T[]> {
   )
 }
 
+function put<T>(storeName: string, item: T): Promise<void> {
+  return openDB().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite')
+        const req = tx.objectStore(storeName).put(item)
+        req.onsuccess = () => resolve()
+        req.onerror = () => reject(req.error)
+        tx.oncomplete = () => db.close()
+      })
+  )
+}
+
+type PendingWithPhotos = { id: string; photos: StoredPhoto[]; uploadedUrls?: string[]; payload: { user_id?: string } }
+
+/**
+ * Envoie les photos d'un élément en attente.
+ * - Erreur réseau / temporaire : on garde l'élément en file (photos restantes + URLs déjà envoyées)
+ *   et on renvoie `retryLater: true` → l'observation n'est PAS créée sans ses photos.
+ * - Photo invalide ou refusée définitivement : on la signale et on continue sans elle.
+ */
+async function uploadPendingPhotos(
+  storeName: string,
+  item: PendingWithPhotos,
+  type: 'observation' | 'site',
+  errors: string[]
+): Promise<{ urls: string[]; retryLater: boolean }> {
+  const urls = [...(item.uploadedUrls ?? [])]
+  if (item.photos.length === 0 || !item.payload.user_id) return { urls, retryLater: false }
+  const label = type === 'site' ? 'Photo site' : 'Photo'
+  for (let i = 0; i < item.photos.length; i++) {
+    const file = storedPhotoToFile(item.photos[i])
+    const invalid = validatePhotoFileForUpload(file)
+    if (invalid) {
+      errors.push(`${label} : ${invalid}`)
+      continue
+    }
+    const r = await uploadPhoto(file, type, item.payload.user_id)
+    if (r.ok) {
+      urls.push(r.publicUrl)
+      continue
+    }
+    if (r.canQueueOffline) {
+      // Mémoriser la progression pour reprendre plus tard sans renvoyer les photos déjà parties.
+      await put(storeName, { ...item, photos: item.photos.slice(i), uploadedUrls: urls })
+      errors.push(`${label} : ${r.message} La donnée reste en attente et sera renvoyée automatiquement.`)
+      return { urls, retryLater: true }
+    }
+    errors.push(`${label} : ${r.message}`)
+  }
+  return { urls, retryLater: false }
+}
+
 function remove(storeName: string, id: string): Promise<void> {
   return openDB().then(
     (db) =>
@@ -167,25 +223,9 @@ export async function runSync(): Promise<{ synced: number; errors: string[] }> {
   const observations = await getAll<PendingObservation>(OBS_STORE)
   for (const item of observations) {
     try {
-      let photo_url: string | undefined
-      if (item.photos.length > 0 && item.payload.user_id) {
-        const urls: string[] = []
-        for (const sp of item.photos) {
-          const file = storedPhotoToFile(sp)
-          const v = validatePhotoFileForUpload(file)
-          if (v) {
-            errors.push(`Photo : ${v}`)
-            continue
-          }
-          const r = await uploadPhoto(file, 'observation', item.payload.user_id)
-          if (r.ok) {
-            urls.push(r.publicUrl)
-          } else {
-            errors.push(`Photo : ${r.message}`)
-          }
-        }
-        photo_url = serializePhotoUrls(urls) ?? undefined
-      }
+      const { urls, retryLater } = await uploadPendingPhotos(OBS_STORE, item, 'observation', errors)
+      if (retryLater) continue
+      const photo_url = urls.length > 0 ? serializePhotoUrls(urls) ?? undefined : undefined
       const result = await createObservation({
         ...item.payload,
         photo_url: photo_url ?? item.payload.photo_url ?? undefined
@@ -204,25 +244,9 @@ export async function runSync(): Promise<{ synced: number; errors: string[] }> {
   const sites = await getAll<PendingSite>(SITES_STORE)
   for (const item of sites) {
     try {
-      let photo_url: string | null | undefined = item.payload.photo_url
-      if (item.photos.length > 0 && item.payload.user_id) {
-        const urls: string[] = []
-        for (const sp of item.photos) {
-          const file = storedPhotoToFile(sp)
-          const v = validatePhotoFileForUpload(file)
-          if (v) {
-            errors.push(`Photo site : ${v}`)
-            continue
-          }
-          const r = await uploadPhoto(file, 'site', item.payload.user_id)
-          if (r.ok) {
-            urls.push(r.publicUrl)
-          } else {
-            errors.push(`Photo site : ${r.message}`)
-          }
-        }
-        photo_url = serializePhotoUrls(urls)
-      }
+      const { urls, retryLater } = await uploadPendingPhotos(SITES_STORE, item, 'site', errors)
+      if (retryLater) continue
+      const photo_url = urls.length > 0 ? serializePhotoUrls(urls) : item.payload.photo_url
       const created = await createSite({
         ...item.payload,
         photo_url: photo_url ?? undefined

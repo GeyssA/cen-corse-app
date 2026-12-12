@@ -246,6 +246,22 @@ export default function UserMenu() {
               </div>
               <span className={`font-medium ${theme === 'light' ? 'text-gray-900' : 'text-white'}`}>À propos</span>
             </button>
+            <Link
+              href="/confidentialite"
+              onClick={() => setIsOpen(false)}
+              className={`w-full text-left pl-2 pr-4 py-3 text-sm rounded-xl transition-all duration-200 flex items-center space-x-3 group ${
+                theme === 'light'
+                  ? 'text-gray-900 hover:bg-gray-100'
+                  : 'text-white hover:bg-white/10'
+              }`}
+            >
+              <div className="w-8 h-8 bg-emerald-100 rounded-lg flex items-center justify-center group-hover:bg-emerald-200 transition-colors shrink-0">
+                <svg className="w-4 h-4 text-emerald-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                </svg>
+              </div>
+              <span className={`font-medium ${theme === 'light' ? 'text-gray-900' : 'text-white'}`}>Confidentialité</span>
+            </Link>
           </div>
           
           <button

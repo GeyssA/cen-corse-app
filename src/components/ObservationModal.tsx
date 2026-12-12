@@ -25,6 +25,9 @@ import {
   choiceListRowSelected
 } from '@/lib/choiceSelection'
 import MapPickModal from '@/components/MapPickModal'
+import CoordinatesEntry from '@/components/fieldFlow/CoordinatesEntry'
+import SpeciesPicker from '@/components/fieldFlow/SpeciesPicker'
+import { normalizeSpeciesName } from '@/lib/speciesName'
 import { FALLBACK_BIRDS_FULL_NAMES } from '@/lib/voiceObservationParser'
 import {
   buildGuidedObservationStepIds,
@@ -100,6 +103,8 @@ const REPTILES_CORSE: string[] = [
 ]
 
 type FormKey = keyof ObservationForm
+
+const EMPTY_LIST: string[] = []
 
 // Icône épingle (conserver la valeur pour la prochaine saisie)
 function PinIcon({ pinned, isLight }: { pinned: boolean; isLight: boolean }) {
@@ -178,6 +183,10 @@ export default function ObservationModal({
   const [siteQuery, setSiteQuery] = useState('')
   const [especeOpen, setEspeceOpen] = useState(false)
   const [speciesByGroup, setSpeciesByGroup] = useState<Record<string, string[]> | null>(null)
+  const birdsReferential = useMemo(
+    () => Array.from(new Set([...(speciesByGroup?.['Oiseaux'] ?? []), ...FALLBACK_BIRDS_FULL_NAMES])),
+    [speciesByGroup]
+  )
   const [speciesQuery, setSpeciesQuery] = useState('')
   const especeRef = useRef<HTMLDivElement>(null)
   const modalScrollRef = useRef<HTMLDivElement>(null)
@@ -221,11 +230,32 @@ export default function ObservationModal({
   const togglePin = (field: FormKey) => setPinned((p) => ({ ...p, [field]: !p[field] }))
   const isHorsProtocole = form.protocole === 'Données opportunistes'
 
-  const getSpeciesListForGroup = (groupe: string): string[] => {
+  /** Espèces de Corse proposées en premier dans le sélecteur. */
+  const getCorsicaSuggestions = (groupe: string): string[] => {
     if (groupe === 'Amphibiens') return AMPHIBIENS_CORSE
     if (groupe === 'Reptiles') return REPTILES_CORSE
-    if (groupe === 'Oiseaux') return Array.from(new Set([...(speciesByGroup?.[groupe] ?? []), ...FALLBACK_BIRDS_FULL_NAMES]))
-    return speciesByGroup?.[groupe] ?? []
+    return EMPTY_LIST
+  }
+  /** Référentiel complet du groupe (null tant que le fichier se charge). */
+  const getReferentialForGroup = (groupe: string): string[] | null => {
+    if (groupe === 'Reptiles') return speciesByGroup?.[groupe] ?? EMPTY_LIST
+    if (speciesByGroup == null) return groupe === 'Amphibiens' ? EMPTY_LIST : null
+    if (groupe === 'Oiseaux') return birdsReferential
+    return speciesByGroup[groupe] ?? EMPTY_LIST
+  }
+  const getSpeciesListForGroup = (groupe: string): string[] => [
+    ...getCorsicaSuggestions(groupe),
+    ...(getReferentialForGroup(groupe) ?? EMPTY_LIST),
+  ]
+  const scrollToEspece = () => {
+    const scrollEl = modalScrollRef.current
+    const fieldEl = especeRef.current
+    if (scrollEl && fieldEl) {
+      const scrollRect = scrollEl.getBoundingClientRect()
+      const fieldRect = fieldEl.getBoundingClientRect()
+      const topOffset = fieldRect.top - scrollRect.top + scrollEl.scrollTop
+      scrollEl.scrollTo({ top: Math.max(0, topOffset - 12), behavior: 'smooth' })
+    }
   }
 
   const resetForm = () => {
@@ -292,7 +322,12 @@ export default function ObservationModal({
         sexe: '',
         remarques: ''
       }
-      setForm({ ...baseForm, ...initialForm })
+      previousGroupeRef.current = initialForm.groupe ?? ''
+      setForm({
+        ...baseForm,
+        ...initialForm,
+        nom_espece: initialForm.nom_espece ? normalizeSpeciesName(initialForm.nom_espece) : '',
+      })
     } else {
       setVoicePrefilledKeys(new Set())
     }
@@ -394,12 +429,18 @@ export default function ObservationModal({
   }, [isOpen])
 
   // Réinitialiser l'espèce seulement si elle n'est pas valide pour le nouveau groupe (préserve le pré-rempli vocal)
+  const previousGroupeRef = useRef(form.groupe)
   useEffect(() => {
+    const previous = previousGroupeRef.current
+    previousGroupeRef.current = form.groupe
+    // Vider l'espèce seulement quand l'utilisateur CHANGE de groupe (pas au chargement d'une
+    // observation à modifier, ni pour un nom saisi hors liste dans le même groupe).
+    if (!previous || previous === form.groupe) return
     setForm((f) => {
-      const list = getSpeciesListForGroup(f.groupe)
-      // Ne pas vider quand le groupe n'a pas de liste (ex. ouverture avec initialForm, groupe pas encore appliqué)
-      const keep = list.length === 0 || !f.nom_espece || list.includes(f.nom_espece)
-      return { ...f, nom_espece: keep ? f.nom_espece : '' }
+      if (!f.nom_espece) return f
+      const stored = normalizeSpeciesName(f.nom_espece)
+      const keep = getSpeciesListForGroup(f.groupe).some((n) => normalizeSpeciesName(n) === stored)
+      return keep ? f : { ...f, nom_espece: '' }
     })
     setSpeciesQuery('')
     setEspeceOpen(false)
@@ -523,6 +564,8 @@ export default function ObservationModal({
     if (!isOpen) return
     if (observationToEdit?.id) {
       const o = observationToEdit
+      // Charger groupe + espèce ensemble : ne pas déclencher la remise à zéro de l'espèce.
+      previousGroupeRef.current = o.groupe || ''
       setForm({
         date: (o.date || '').slice(0, 10) || getTodayISO(),
         protocole: o.protocole || 'Données opportunistes',
@@ -609,6 +652,13 @@ export default function ObservationModal({
       .finally(() => setGeoLoading(false))
   }
 
+  /** Coordonnées saisies à la main (décimal, DMS ou Lambert 93). */
+  const applyManualCoordinates = (lat: number, lng: number) => {
+    setLatitude(lat)
+    setLongitude(lng)
+    setGeoError(null)
+  }
+
   const handleSubmit = async () => {
     setSubmitError(null)
     if (latitude == null || longitude == null) {
@@ -618,14 +668,6 @@ export default function ObservationModal({
     if (!user) {
       setSubmitError('Vous devez être connecté pour enregistrer une observation.')
       return
-    }
-    if (form.groupe && form.nom_espece) {
-      const list = getSpeciesListForGroup(form.groupe)
-      const allowed = list.length === 0 || list.includes(form.nom_espece)
-      if (!allowed) {
-        setSubmitError('Veuillez sélectionner une espèce dans la liste proposée.')
-        return
-      }
     }
     if (form.effectif.trim() !== '') {
       const effectifNum = Number(form.effectif)
@@ -1061,6 +1103,8 @@ export default function ObservationModal({
             isHorsProtocole={isHorsProtocole}
             groupeForcedByProtocole={groupeForcedByProtocole}
             getSpeciesListForGroup={getSpeciesListForGroup}
+            getCorsicaSuggestions={getCorsicaSuggestions}
+            getReferentialForGroup={getReferentialForGroup}
             speciesByGroup={speciesByGroup}
             sites={sites}
             pinned={pinned}
@@ -1106,6 +1150,7 @@ export default function ObservationModal({
             geoLoading={geoLoading}
             getPosition={getPosition}
             onOpenMap={() => setShowMapPicker(true)}
+            onApplyCoordinates={applyManualCoordinates}
           />
         </div>
         )}
@@ -1608,119 +1653,14 @@ export default function ObservationModal({
                 <span className={isLight ? 'text-gray-500' : 'text-gray-400'}>Sélectionnez d'abord un groupe</span>
               </div>
             ) : (
-              <>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={
-                      getSpeciesListForGroup(form.groupe).length === 0
-                        ? form.nom_espece
-                        : (form.nom_espece || speciesQuery)
-                    }
-                    onChange={(e) => {
-                      const q = e.target.value
-                      const list = getSpeciesListForGroup(form.groupe)
-                      if (list.length === 0) {
-                        setForm((f) => ({ ...f, nom_espece: q }))
-                        setSpeciesQuery('')
-                      } else {
-                        setSpeciesQuery(q)
-                        if (form.nom_espece) setForm((f) => ({ ...f, nom_espece: '' }))
-                        setEspeceOpen(true)
-                      }
-                    }}
-                    onFocus={() => {
-                      const list = getSpeciesListForGroup(form.groupe)
-                      if (list.length > 0) setEspeceOpen(true)
-                      const scrollEl = modalScrollRef.current
-                      const fieldEl = especeRef.current
-                      if (scrollEl && fieldEl) {
-                        const scrollRect = scrollEl.getBoundingClientRect()
-                        const fieldRect = fieldEl.getBoundingClientRect()
-                        const topOffset = fieldRect.top - scrollRect.top + scrollEl.scrollTop
-                        scrollEl.scrollTo({ top: Math.max(0, topOffset - 12), behavior: 'smooth' })
-                      }
-                    }}
-                    className={`${inputClass} pr-9`}
-                    placeholder={
-                      getSpeciesListForGroup(form.groupe).length === 0
-                        ? 'Saisissez le nom de l\'espèce'
-                        : 'Tapez pour rechercher une espèce…'
-                    }
-                    autoComplete="off"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setForm((f) => ({ ...f, nom_espece: '' }))
-                      setSpeciesQuery('')
-                      setEspeceOpen(false)
-                    }}
-                    className={`absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full transition-colors ${isLight ? 'text-gray-400 hover:bg-gray-200 hover:text-gray-600' : 'text-gray-500 hover:bg-gray-600 hover:text-gray-300'}`}
-                    title={form.nom_espece ? 'Supprimer le choix' : 'Fermer la liste'}
-                    aria-label={form.nom_espece ? 'Supprimer le choix de l\'espèce' : 'Fermer la liste déroulante'}
-                  >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                    </svg>
-                  </button>
-                </div>
-                {especeOpen && form.groupe && (
-                  (() => {
-                    const list = getSpeciesListForGroup(form.groupe)
-                    const q = (speciesQuery || form.nom_espece || '').trim().toLowerCase()
-                    const filtered = q
-                      ? list.filter((name) => name.toLowerCase().includes(q)).slice(0, 80)
-                      : list.slice(0, 80)
-                    const isLoading = form.groupe !== 'Amphibiens' && form.groupe !== 'Reptiles' && speciesByGroup == null
-                    return (
-                      <div
-                        className={`absolute left-0 right-0 top-full z-30 mt-1 rounded-xl border shadow-lg overflow-hidden max-h-56 overflow-y-auto ${
-                          isLight ? 'bg-white border-gray-200 shadow-gray-200/50' : 'bg-gray-800 border-gray-600 shadow-black/30'
-                        }`}
-                      >
-                        {isLoading ? (
-                          <div className={`px-4 py-3.5 text-base ${isLight ? 'text-gray-500' : 'text-gray-400'}`}>
-                            Chargement des espèces…
-                          </div>
-                        ) : filtered.length === 0 ? (
-                          <div className={`px-4 py-3.5 text-base ${isLight ? 'text-gray-500' : 'text-gray-400'}`}>
-                            {list.length === 0
-                              ? 'Liste vide pour ce groupe. Saisissez le nom de l\'espèce ci-dessus (référentiel à compléter : voir scripts/rebuild-taxon-filtered.cjs).'
-                              : q
-                                ? `Aucune espèce ne contient « ${speciesQuery.trim()} ». Affinez votre recherche.`
-                                : 'Tapez pour filtrer les espèces.'}
-                          </div>
-                        ) : (
-                          filtered.map((name) => (
-                            <button
-                              key={name}
-                              type="button"
-                              onClick={() => {
-                                setForm((f) => ({ ...f, nom_espece: name }))
-                                setSpeciesQuery('')
-                                setEspeceOpen(false)
-                              }}
-                              className={`w-full px-4 py-3.5 text-left text-base transition-colors flex items-center gap-2 ${
-                                form.nom_espece === name
-                                  ? choiceListRowSelected(isLight)
-                                  : choiceListRowIdle(isLight)
-                              }`}
-                            >
-                              {form.nom_espece === name && (
-                                <svg className={`w-4 h-4 shrink-0 ${choiceCheckIcon(isLight)}`} fill="currentColor" viewBox="0 0 20 20">
-                                  <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-                                </svg>
-                              )}
-                              <span>{name}</span>
-                            </button>
-                          ))
-                        )}
-                      </div>
-                    )
-                  })()
-                )}
-              </>
+              <SpeciesPicker
+                isLight={isLight}
+                value={form.nom_espece}
+                onChange={(v) => setForm((f) => ({ ...f, nom_espece: v }))}
+                suggested={getCorsicaSuggestions(form.groupe)}
+                referential={getReferentialForGroup(form.groupe)}
+                onFocusInput={scrollToEspece}
+              />
             )}
             </div>
           </div>
@@ -2101,6 +2041,13 @@ export default function ObservationModal({
                   </button>
                 </div>
               )}
+              <CoordinatesEntry
+                isLight={isLight}
+                latitude={latitude}
+                longitude={longitude}
+                onApply={applyManualCoordinates}
+                onOpenMap={() => setShowMapPicker(true)}
+              />
             </div>
           </section>
 
@@ -2230,7 +2177,7 @@ export default function ObservationModal({
     {/* Modale d'info Données opportunistes */}
     {showDonneesOpportunistesInfo && (
       <div
-        className="fixed inset-0 z-[102] flex items-center justify-center p-4 bg-black/50"
+        className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-black/50"
         onClick={() => setShowDonneesOpportunistesInfo(false)}
         role="dialog"
         aria-modal="true"
@@ -2266,7 +2213,7 @@ export default function ObservationModal({
     {/* Modale d'info Présence / Absence */}
     {showPresenceInfo && (
       <div
-        className="fixed inset-0 z-[102] flex items-center justify-center p-4 bg-black/50"
+        className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-black/50"
         onClick={() => setShowPresenceInfo(false)}
         role="dialog"
         aria-modal="true"
