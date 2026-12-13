@@ -1,0 +1,27 @@
+diff --git a/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift b/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift
+index 9caa218..1249896 100644
+--- a/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift
++++ b/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift
+@@ -750,7 +750,12 @@ open class CapacitorBridge: NSObject, CAPBridgeProtocol {
+         if viewControllerToPresent.modalPresentationStyle == .popover {
+             self.viewController?.present(viewControllerToPresent, animated: flag, completion: completion)
+         } else {
+-            self.tmpWindow = UIWindow.init(frame: UIScreen.main.bounds)
++            // Avec le cycle de vie par scènes (SDK iOS 27), une fenêtre doit être rattachée à une scène pour s'afficher.
++            if let scene = self.viewController?.view.window?.windowScene {
++                self.tmpWindow = UIWindow(windowScene: scene)
++            } else {
++                self.tmpWindow = UIWindow.init(frame: UIScreen.main.bounds)
++            }
+             self.tmpWindow?.rootViewController = TmpViewController.init()
+             self.tmpWindow?.makeKeyAndVisible()
+             self.tmpWindow?.rootViewController?.present(viewControllerToPresent, animated: flag, completion: completion)
+@@ -763,6 +768,8 @@ open class CapacitorBridge: NSObject, CAPBridgeProtocol {
+         } else {
+             self.tmpWindow?.rootViewController?.dismiss(animated: flag, completion: completion)
+             self.tmpWindow = nil
++            // Rend la main à la fenêtre de l'app (clavier, gestes) une fois la page web fermée.
++            self.viewController?.view.window?.makeKey()
+         }
+     }
+ }
